@@ -2096,6 +2096,7 @@ dependencies = [
  "lexical-sort",
  "local-ip-address",
  "log",
+ "memchr",
  "mime_guess",
  "moq-auth",
  "moq-mux",

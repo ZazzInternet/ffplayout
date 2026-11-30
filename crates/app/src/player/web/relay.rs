@@ -1,13 +1,16 @@
 //! Loopback relay between the capture process and the engine.
 //!
-//! The capture sends MPEG-TS over TCP from the moment a page is ready, which
-//! may be well before its playlist slot. The relay discards that stream until
-//! the engine connects, and then starts it at the most recent key frame, so
-//! the engine can decode from its first packet. TCP makes the transfer
-//! lossless; a UDP socket drops the large key frames of a screen capture.
+//! The capture sends uncompressed video and audio in a NUT stream over TCP
+//! from the moment a page is ready, which may be well before its playlist
+//! slot. The relay discards that stream until the engine connects, and then
+//! sends the stream headers followed by everything since the most recent
+//! syncpoint, so the engine can read from its first packet. The stream never
+//! leaves the host, so it is not compressed: encoding a screen only to decode
+//! it again costs far more than copying its frames.
 
 use std::{io, time::Duration};
 
+use memchr::memmem;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
@@ -15,14 +18,14 @@ use tokio::{
     time::timeout,
 };
 
-const TS_PACKET: usize = 188;
-const TS_SYNC: u8 = 0x47;
-const PAT_PID: u16 = 0;
-/// Packet identifier of the video stream; the capture is started with it.
-pub(super) const VIDEO_PID: u16 = 0x100;
-/// A group of pictures lasts half a second; anything beyond this size means
-/// the stream carries no key frame markers and is relayed without a cache.
-const MAX_CACHE_BYTES: usize = 32 * 1024 * 1024;
+/// Start code of a NUT syncpoint. The muxer writes one in front of every
+/// video frame, and a demuxer can start reading at any of them.
+const SYNCPOINT: [u8; 8] = [0x4E, 0x4B, 0xE4, 0xAD, 0xEE, 0xCA, 0x45, 0x69];
+/// Several uncompressed frames per read keep the number of system calls low.
+const READ_BUFFER_BYTES: usize = 1024 * 1024;
+/// An uncompressed 4K frame takes 12 MiB; anything beyond this size means the
+/// stream carries no syncpoints and is relayed without a cache.
+const MAX_CACHE_BYTES: usize = 64 * 1024 * 1024;
 /// The engine reads in real time. A consumer that stalls for this long is
 /// dropped, so it cannot hold back the capture.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -74,9 +77,9 @@ async fn run(ingest: TcpListener, serve: TcpListener) -> io::Result<()> {
     // Only the capture process feeds this relay.
     drop(ingest);
 
-    let mut cache = GopCache::default();
+    let mut cache = JoinCache::default();
     let mut consumer: Option<TcpStream> = None;
-    let mut buffer = vec![0_u8; TS_PACKET * 348];
+    let mut buffer = vec![0_u8; READ_BUFFER_BYTES];
 
     loop {
         tokio::select! {
@@ -100,7 +103,10 @@ async fn run(ingest: TcpListener, serve: TcpListener) -> io::Result<()> {
                 let _ = stream.set_nodelay(true);
 
                 // Everything after the cached bytes follows from `source`.
-                consumer = send(&mut stream, cache.bytes()).await.then_some(stream);
+                let joined = send(&mut stream, cache.headers()).await
+                    && send(&mut stream, cache.latest()).await;
+
+                consumer = joined.then_some(stream);
             }
         }
     }
@@ -113,58 +119,60 @@ async fn send(stream: &mut TcpStream, bytes: &[u8]) -> bool {
     )
 }
 
-/// The stream since the start of the latest key frame, including the program
-/// tables in front of it.
+/// What a consumer needs to join a running stream: the stream headers and
+/// the data since the latest syncpoint.
 #[derive(Default)]
-struct GopCache {
+struct JoinCache {
+    /// Everything in front of the first syncpoint.
+    headers: Vec<u8>,
+    /// Until the first syncpoint the beginning of the stream, afterwards the
+    /// data since the latest syncpoint.
     data: Vec<u8>,
-    /// Bytes of `data` that were inspected; always whole packets.
-    parsed: usize,
-    /// Offset of the program association table in front of the current frame.
-    table: Option<usize>,
+    synced: bool,
 }
 
-impl GopCache {
+impl JoinCache {
     fn push(&mut self, chunk: &[u8]) {
+        // A start code may be split between two chunks. The one the data
+        // already begins with is not a new one.
+        let overlap = self.data.len().saturating_sub(SYNCPOINT.len() - 1);
+        let search_from = if self.synced && !self.data.is_empty() {
+            overlap.max(1)
+        } else {
+            overlap
+        };
+
         self.data.extend_from_slice(chunk);
 
-        while self.parsed + TS_PACKET <= self.data.len() {
-            let packet = &self.data[self.parsed..self.parsed + TS_PACKET];
-            let pid = u16::from(packet[1] & 0x1F) << 8 | u16::from(packet[2]);
+        if let Some(found) = memmem::rfind(&self.data[search_from..], &SYNCPOINT) {
+            let start = search_from + found;
 
-            if packet[0] != TS_SYNC {
-                self.table = None;
-            } else if pid == PAT_PID {
-                self.table = Some(self.parsed);
-            } else if pid == VIDEO_PID && starts_key_frame(packet) {
-                let start = self.table.take().unwrap_or(self.parsed);
+            if !self.synced {
+                // Several syncpoints may arrive at once; the headers end at
+                // the first one.
+                let first = memmem::find(&self.data, &SYNCPOINT).unwrap_or(start);
 
-                self.data.drain(..start);
-                self.parsed -= start;
+                self.headers.extend_from_slice(&self.data[..first]);
+                self.synced = true;
             }
 
-            self.parsed += TS_PACKET;
-        }
-
-        if self.data.len() > MAX_CACHE_BYTES {
-            self.data.drain(..self.parsed);
-            self.parsed = 0;
-            self.table = None;
+            self.data.drain(..start);
+        } else if self.data.len() > MAX_CACHE_BYTES {
+            // The demuxer of a joining consumer finds the next syncpoint
+            // itself, if there is one.
+            self.data.clear();
         }
     }
 
-    fn bytes(&self) -> &[u8] {
-        // A trailing partial packet is completed by the chunks that follow.
+    fn headers(&self) -> &[u8] {
+        &self.headers
+    }
+
+    /// The stream since the latest syncpoint. A trailing partial frame is
+    /// completed by the chunks that follow.
+    fn latest(&self) -> &[u8] {
         &self.data
     }
-}
-
-/// The muxer sets the random access indicator on the first packet of a key
-/// frame.
-fn starts_key_frame(packet: &[u8]) -> bool {
-    let has_adaptation_field = packet[3] & 0x20 != 0;
-
-    has_adaptation_field && packet[4] > 0 && packet[5] & 0x40 != 0
 }
 
 #[cfg(test)]
@@ -175,71 +183,66 @@ mod tests {
         time::{Duration, sleep},
     };
 
-    use super::{GopCache, Relay, TS_PACKET, TS_SYNC, VIDEO_PID};
+    use super::{JoinCache, Relay, SYNCPOINT};
 
-    fn packet(pid: u16, key_frame: bool, tag: u8) -> Vec<u8> {
-        let mut packet = vec![tag; TS_PACKET];
+    const HEADERS: &[u8] = b"nut/multimedia container\0headers";
 
-        packet[0] = TS_SYNC;
-        packet[1] = (pid >> 8) as u8 & 0x1F;
-        packet[2] = pid as u8;
-        packet[3] = if key_frame { 0x30 } else { 0x10 };
-        packet[4] = if key_frame { 7 } else { tag };
-        packet[5] = if key_frame { 0x40 } else { tag };
-
-        packet
+    /// A syncpoint followed by the data of one frame.
+    fn frame(tag: u8) -> Vec<u8> {
+        [SYNCPOINT.as_slice(), &[tag; 40]].concat()
     }
 
-    /// Program tables, then one video frame of two packets.
-    fn frame(key_frame: bool, tag: u8) -> Vec<u8> {
-        [
-            packet(0, false, tag),
-            packet(0x1000, false, tag),
-            packet(VIDEO_PID, key_frame, tag),
-            packet(VIDEO_PID, false, tag),
-        ]
-        .concat()
+    fn joined(cache: &JoinCache) -> Vec<u8> {
+        [cache.headers(), cache.latest()].concat()
     }
 
     #[test]
-    fn cache_restarts_at_the_tables_of_each_key_frame() {
-        let mut cache = GopCache::default();
-        let stream = [
-            frame(true, 1),
-            frame(false, 2),
-            frame(true, 3),
-            frame(false, 4),
-        ]
-        .concat();
+    fn cache_restarts_at_each_syncpoint() {
+        let stream = [HEADERS, &frame(1), &frame(2), &frame(3)].concat();
 
-        // Chunks do not have to end on packet boundaries.
-        for chunk in stream.chunks(301) {
-            cache.push(chunk);
+        // Chunks of any size have to give the same result, including those
+        // that split a start code.
+        for size in [1, 3, 7, 11, 48, stream.len()] {
+            let mut cache = JoinCache::default();
+
+            for chunk in stream.chunks(size) {
+                cache.push(chunk);
+            }
+
+            assert_eq!(joined(&cache), [HEADERS, &frame(3)].concat(), "{size}");
         }
-
-        assert_eq!(cache.bytes(), [frame(true, 3), frame(false, 4)].concat());
     }
 
     #[test]
-    fn cache_keeps_everything_until_the_first_key_frame() {
-        let mut cache = GopCache::default();
-        let stream = [frame(false, 1), frame(false, 2)].concat();
+    fn cache_keeps_everything_until_the_first_syncpoint() {
+        let mut cache = JoinCache::default();
 
-        cache.push(&stream);
+        cache.push(HEADERS);
 
-        assert_eq!(cache.bytes(), stream);
+        assert_eq!(joined(&cache), HEADERS);
+    }
+
+    #[test]
+    fn cache_keeps_the_frame_that_is_still_arriving() {
+        let mut cache = JoinCache::default();
+        let latest = frame(2);
+
+        cache.push(&[HEADERS, &frame(1), &latest[..20]].concat());
+        cache.push(&latest[20..30]);
+
+        assert_eq!(joined(&cache), [HEADERS, &latest[..30]].concat());
     }
 
     #[tokio::test]
-    async fn consumer_receives_the_stream_from_the_latest_key_frame() {
+    async fn consumer_receives_the_stream_from_the_latest_syncpoint() {
         let relay = Relay::start().await.unwrap();
         let mut capture = TcpStream::connect(("127.0.0.1", relay.ingest_port))
             .await
             .unwrap();
 
-        capture.write_all(&frame(true, 1)).await.unwrap();
-        capture.write_all(&frame(true, 2)).await.unwrap();
-        capture.write_all(&frame(false, 3)).await.unwrap();
+        capture.write_all(HEADERS).await.unwrap();
+        capture.write_all(&frame(1)).await.unwrap();
+        capture.write_all(&frame(2)).await.unwrap();
         // Let the relay read what was sent before the consumer connects.
         sleep(Duration::from_millis(200)).await;
 
@@ -248,16 +251,13 @@ mod tests {
             .unwrap();
 
         sleep(Duration::from_millis(200)).await;
-        capture.write_all(&frame(false, 4)).await.unwrap();
+        capture.write_all(&frame(3)).await.unwrap();
         drop(capture);
 
         let mut received = Vec::new();
 
         consumer.read_to_end(&mut received).await.unwrap();
 
-        assert_eq!(
-            received,
-            [frame(true, 2), frame(false, 3), frame(false, 4)].concat()
-        );
+        assert_eq!(received, [HEADERS, &frame(2), &frame(3)].concat());
     }
 }

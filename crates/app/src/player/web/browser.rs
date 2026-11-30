@@ -2,7 +2,7 @@
 //!
 //! A page runs in a kiosk-mode Chrome on a private virtual X display. FFmpeg
 //! grabs that display, and the page audio from a private PulseAudio sink, and
-//! sends both as MPEG-TS to a loopback relay that the engine plays like any
+//! sends both uncompressed to a loopback relay that the engine plays like any
 //! other live source.
 
 use std::{
@@ -29,11 +29,7 @@ use uuid::Uuid;
 
 use crate::db::models::WebPage;
 
-use super::{
-    Geometry,
-    cdp::Cdp,
-    relay::{Relay, VIDEO_PID},
-};
+use super::{Geometry, cdp::Cdp, relay::Relay};
 
 const START_TIMEOUT: Duration = Duration::from_secs(20);
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
@@ -45,8 +41,6 @@ const CAPTURE_START_CHECK: Duration = Duration::from_millis(700);
 const SCREEN_MARGIN: u32 = 16;
 const AUDIO_SINK: &str = "ffplayout_web";
 const AUDIO_SAMPLE_RATE: u32 = 48_000;
-/// Enough to encode a full HD screen in real time.
-const CAPTURE_ENCODER_THREADS: &str = "4";
 /// Environment overrides for hosts where the browser is not on `PATH` or
 /// needs additional flags, for example `--no-sandbox` inside a container.
 const CHROME_ENV: &str = "FFPLAYOUT_WEB_CHROME";
@@ -222,43 +216,23 @@ impl Browser {
                 .args(["-server", &audio.server()])
                 .args(["-i", &format!("{AUDIO_SINK}.monitor")])
                 .args(["-map", "0:v:0", "-map", "1:a:0"])
-                .args(["-c:a", "aac", "-b:a", "256k", "-ac", "2"])
+                .args(["-c:a", "pcm_s16le", "-ac", "2"])
                 .args(["-ar", &AUDIO_SAMPLE_RATE.to_string()]);
         }
 
+        // The stream never leaves the host. Sending it uncompressed spares
+        // an encoder here and a decoder in the engine. The picture is already
+        // converted to what the program uses: limited range BT.709.
         command
             .args([
                 "-vf",
                 "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
             ])
-            .args(["-colorspace", "bt709", "-color_primaries", "bt709"])
-            .args(["-color_trc", "bt709", "-color_range", "tv"]);
-
-        // Short GOPs let the engine join the stream at any moment. The stream
-        // never leaves the host, so quality is preferred over bitrate.
-        let gop = (fps / 2).max(1).to_string();
-
-        if has_encoder(&tools.ffmpeg, "libx264").await {
-            command
-                .args(["-c:v", "libx264", "-preset", "ultrafast"])
-                .args(["-tune", "zerolatency", "-crf", "12"])
-                // With `zerolatency` every thread encodes one slice of the
-                // frame. A few of them keep up with the screen; one per core
-                // only adds overhead.
-                .args(["-threads:v", CAPTURE_ENCODER_THREADS])
-                .args(["-maxrate", "40M", "-bufsize", "20M"]);
-        } else {
-            command.args(["-c:v", "mpeg2video", "-q:v", "2", "-bf", "0"]);
-        }
-
-        command
-            .args(["-g", &gop])
+            .args(["-c:v", "rawvideo"])
             .args(["-output_ts_offset", &format!("-{epoch}")])
-            // Program tables in front of every frame let the relay hand a
-            // complete, decodable stream to the engine from any key frame.
-            .args(["-f", "mpegts", "-mpegts_flags", "+pat_pmt_at_frames"])
-            .args(["-mpegts_start_pid", &VIDEO_PID.to_string()])
-            .args(["-flush_packets", "1"])
+            // NUT puts a syncpoint in front of every video frame, which lets
+            // the relay hand a readable stream to the engine at any moment.
+            .args(["-f", "nut", "-flush_packets", "1"])
             .arg(relay.ingest_url())
             .env("XAUTHORITY", self.display.authority())
             .stdin(Stdio::null())
@@ -596,21 +570,6 @@ fn devtools_endpoint(port_file: &Path) -> Option<String> {
 
     path.starts_with('/')
         .then(|| format!("ws://127.0.0.1:{port}{path}"))
-}
-
-async fn has_encoder(ffmpeg: &Path, name: &str) -> bool {
-    let output = Command::new(ffmpeg)
-        .args(["-hide_banner", "-encoders"])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .await;
-
-    output.is_ok_and(|output| {
-        String::from_utf8_lossy(&output.stdout)
-            .lines()
-            .any(|line| line.split_whitespace().nth(1) == Some(name))
-    })
 }
 
 /// The last lines of a process log, for an error message.
