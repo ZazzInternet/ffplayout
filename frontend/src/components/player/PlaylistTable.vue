@@ -24,6 +24,8 @@ dayjs.extend(utc)
 
 import { stringFormatter, playlistOperations } from '@/composables/helper'
 import { scheduledRowIndex } from '@/composables/livePlaylistSchedule'
+import { randomId } from '@/composables/randomId'
+import { DEFAULT_WEB_DURATION, isWebSource, webPlaylistItem } from '@/composables/webPages'
 import { useConfig } from '@/stores/config'
 import { useMedia } from '@/stores/media'
 import { usePlaylist } from '@/stores/playlist'
@@ -146,7 +148,19 @@ function removeBG(item: any) {
 function dropItem(event: any) {
     const nIndex = event.newIndex
 
-    if (event.event.from.id === 'mediaList') {
+    const fromList = event.event.from.id
+
+    if (fromList === 'webPageList') {
+        const item = webPlaylistItem(event.item as WebPage, DEFAULT_WEB_DURATION, randomId())
+
+        playlistStore.playlist[nIndex] = item
+
+        nextTick(() => {
+            const newNode = document.getElementById(item.uid)
+            addBG(newNode)
+            removeBG(newNode)
+        })
+    } else if (fromList === 'mediaList') {
         const media = event.item
         const storagePath = configStore.channels[configStore.i]?.storage
         const sourcePath = `${storagePath}/${mediaStore.folderTree.source}/${media.name}`.replace(/\/[/]+/g, '/')
@@ -320,6 +334,12 @@ function deletePlaylistItem(index: number) {
                             class="flex items-center gap-1 text-left truncate"
                             :class="{ 'handle cursor-grab': width > 768 }"
                         >
+                            <i
+                                v-if="isWebSource(item.source)"
+                                class="bi-globe2 shrink-0"
+                                :title="t('web.page')"
+                                :aria-label="t('web.page')"
+                            />
                             <span class="truncate">{{ item.title || filename(item.source) }}</span>
                             <i
                                 v-if="item.audio"

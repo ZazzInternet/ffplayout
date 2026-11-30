@@ -4,6 +4,7 @@ import { Splitpanes, Pane } from 'splitpanes'
 
 import { computed, ref, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import { useWindowSize } from '@vueuse/core'
 import { useHead } from '@unhead/vue'
@@ -12,9 +13,11 @@ import { useAuth } from '@/stores/auth'
 import { useIndex } from '@/stores/index'
 import { useConfig } from '@/stores/config'
 import { useMedia } from '@/stores/media'
+import { useWebPages } from '@/stores/webPages'
 
 import GenericModal from '@/components/utils/GenericModal.vue'
 import VideoPlayer from '@/components/utils/VideoPlayer.vue'
+import WebPagesPane from '@/components/media/WebPagesPane.vue'
 
 import { authFetch } from '@/composables/authFetch'
 import { stringFormatter } from '@/composables/helper'
@@ -22,11 +25,14 @@ import { createFilePreviewUrl } from '@/composables/fileAccess'
 import { useFileUpload } from '@/composables/useFileUpload'
 
 const { t } = useI18n()
+const route = useRoute()
+const router = useRouter()
 const { width } = useWindowSize({ initialWidth: 800 })
 const authStore = useAuth()
 const configStore = useConfig()
 const indexStore = useIndex()
 const mediaStore = useMedia()
+const webPages = useWebPages()
 const { toMin, mediaType, filename, parent, dir_file } = stringFormatter()
 const { i } = storeToRefs(useConfig())
 const {
@@ -61,6 +67,35 @@ const inputFiles = ref([] as File[])
 const fileInputName = ref()
 const lastPath = ref('')
 
+// Files and web pages are both media; the left column switches between them.
+// The address keeps the section, so links and the back button restore it.
+const section = computed<'files' | 'web'>({
+    get: () => (route.query.section === 'web' ? 'web' : 'files'),
+    set: (value) => {
+        if (value === section.value) return
+
+        const query = { ...route.query, section: value === 'web' ? 'web' : undefined }
+
+        router.push({ query })
+    },
+})
+const webPane = ref<InstanceType<typeof WebPagesPane>>()
+const channelId = computed(() => configStore.channels[configStore.i]?.id ?? 0)
+const canManageWebPages = computed(() => authStore.role !== 'user')
+
+async function loadWebPages() {
+    try {
+        await webPages.load(channelId.value)
+    } catch (error) {
+        indexStore.msgAlert('error', error instanceof Error ? error.message : String(error), 4)
+    }
+}
+
+function openFolder(path: string) {
+    section.value = 'files'
+    mediaStore.getTree(path)
+}
+
 document.title = `${t('button.media')} | ffplayout`
 
 onMounted(async () => {
@@ -76,6 +111,8 @@ onMounted(async () => {
     })
 
     extensions.value = extensionsArr.value.join(', ')
+
+    loadWebPages()
 
     if (!mediaStore.folderTree.parent || !mediaStore.currentPath) {
         await mediaStore.getTree('')
@@ -117,7 +154,9 @@ function showMoreFiles(event: Event) {
 }
 
 watch([i], () => {
+    section.value = 'files'
     mediaStore.getTree('')
+    loadWebPages()
 })
 
 function handleDragStart(event: any, itemData: any) {
@@ -377,7 +416,12 @@ async function uploadFiles(upl: boolean) {
     <div>
         <div class="h-[calc(100vh-140px)] px-2">
             <nav class="text-sm breadcrumbs px-3">
-                <ul @dragover.prevent>
+                <ul v-if="section === 'web'">
+                    <li>
+                        <span><i class="bi-globe2 me-1" aria-hidden="true" /> {{ t('web.title') }}</span>
+                    </li>
+                </ul>
+                <ul v-else @dragover.prevent>
                     <li
                         v-for="(crumb, index) in mediaStore.crumbs"
                         :key="index"
@@ -387,7 +431,7 @@ async function uploadFiles(upl: boolean) {
                     >
                         <button
                             v-if="mediaStore.crumbs.length > 1 && mediaStore.crumbs.length - 1 > index"
-                            @click="mediaStore.getTree(crumb.path)"
+                            @click="openFolder(crumb.path)"
                         >
                             <i class="bi-folder-fill me-1" />
                             {{ crumb.text }}
@@ -398,7 +442,10 @@ async function uploadFiles(upl: boolean) {
             </nav>
 
             <div class="relative h-[calc(100%-34px)] min-h-75 bg-base-100">
-                <div v-if="mediaStore.isLoading" class="w-full h-full absolute z-10 flex justify-center bg-base-100/70">
+                <div
+                    v-if="section === 'files' ? mediaStore.isLoading : webPages.isLoading"
+                    class="w-full h-full absolute z-10 flex justify-center bg-base-100/70"
+                >
                     <span class="loading loading-spinner loading-lg" />
                 </div>
                 <Splitpanes :horizontal="horizontal" class="h-full border border-base-content/30 rounded-sm shadow">
@@ -422,6 +469,7 @@ async function uploadFiles(upl: boolean) {
                                             :key="folder.uid"
                                             class="grid grid-cols-[auto] border-b border-base-content/20"
                                             :class="
+                                                section === 'files' &&
                                                 filename(mediaStore.folderTree.source) === folder.name &&
                                                 'bg-secondary! text-black'
                                             "
@@ -433,7 +481,7 @@ async function uploadFiles(upl: boolean) {
                                                 <a
                                                     class="cursor-pointer"
                                                     @click="
-                                                        mediaStore.getTree(
+                                                        openFolder(
                                                             `/${parent(mediaStore.folderTree.source)}/${folder.name}`,
                                                         )
                                                     "
@@ -447,16 +495,42 @@ async function uploadFiles(upl: boolean) {
 
                                     <tr v-else>
                                         <td class="px-2 py-1.5 border-b border-base-content/20">
-                                            <i class="bi-folder-fill" />
-                                            {{ mediaStore.folderTree.parent }}
+                                            <button class="cursor-pointer" @click="openFolder('')">
+                                                <i class="bi-folder-fill" />
+                                                {{ mediaStore.folderTree.parent }}
+                                            </button>
                                         </td>
                                     </tr>
                                 </tbody>
                             </table>
+
+                            <div
+                                class="mt-3 border-t border-base-content/30 px-2 pt-2 pb-1 text-xs font-bold uppercase tracking-wide text-base-content/50"
+                            >
+                                {{ t('web.otherMedia') }}
+                            </div>
+                            <button
+                                class="flex w-full cursor-pointer items-center gap-2 px-2 py-1.5 text-left text-sm"
+                                :class="section === 'web' ? 'bg-secondary! text-black' : 'hover:bg-base-200'"
+                                :aria-pressed="section === 'web'"
+                                @click="section = 'web'"
+                            >
+                                <i class="bi-globe2" aria-hidden="true" />
+                                <span class="grow truncate">{{ t('web.title') }}</span>
+                                <span
+                                    class="badge badge-sm"
+                                    :class="section === 'web' ? 'badge-neutral' : 'badge-ghost'"
+                                >
+                                    {{ webPages.pages.length }}
+                                </span>
+                            </button>
                         </div>
                     </Pane>
                     <Pane class="h-full bg-base-300!" :class="horizontal ? 'rounded-b' : 'rounded-e'">
-                        <div class="relative h-full overflow-y-auto" @scroll.passive="showMoreFiles">
+                        <div v-if="section === 'web'" class="relative h-full overflow-y-auto">
+                            <WebPagesPane ref="webPane" :channel="channelId" :can-manage="canManageWebPages" />
+                        </div>
+                        <div v-else class="relative h-full overflow-y-auto" @scroll.passive="showMoreFiles">
                             <table
                                 v-if="mediaStore.folderTree.parent"
                                 class="table table-zebra table-fixed"
@@ -474,11 +548,7 @@ async function uploadFiles(upl: boolean) {
                                         <td class="px-2 py-1.5 truncate cursor-pointer">
                                             <a
                                                 class="truncate"
-                                                @click="
-                                                    mediaStore.getTree(
-                                                        `/${mediaStore.folderTree.source}/${folder.name}`,
-                                                    )
-                                                "
+                                                @click="openFolder(`/${mediaStore.folderTree.source}/${folder.name}`)"
                                             >
                                                 <i class="bi-folder-fill" />
                                                 {{ folder.name }}
@@ -584,7 +654,16 @@ async function uploadFiles(upl: boolean) {
             </div>
 
             <div class="flex justify-end py-4 pe-2">
-                <div class="join">
+                <button
+                    v-if="section === 'web'"
+                    v-show="canManageWebPages"
+                    class="btn btn-sm btn-primary"
+                    @click="webPane?.create()"
+                >
+                    <i class="bi-plus-lg" aria-hidden="true" />
+                    {{ t('web.newPage') }}
+                </button>
+                <div v-else class="join">
                     <button
                         class="btn btn-sm btn-primary join-item"
                         :title="t('media.create')"

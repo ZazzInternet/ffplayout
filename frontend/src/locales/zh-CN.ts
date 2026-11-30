@@ -143,6 +143,7 @@ export default {
     },
     ok: '确定',
     cancel: '取消',
+    close: '关闭',
     socketConnected: '消息流已连接',
     socketDisconnected: '消息流已断开',
     alert: {
@@ -731,8 +732,13 @@ export default {
         testFailedStep: '步骤 {step} 失败：{error}',
         playlistSource: '播放列表来源',
         addToPlaylist: '将网页添加到播放列表',
-        noPages: '此频道没有网页。管理员可以在 配置 → 网页 中添加。',
-        noPreview: '网页没有预览。请在配置中使用“测试网页”。',
+        noPages: '此频道没有网页。管理员可以在 媒体 → 网页 中添加。',
+        noPreview: '网页没有预览。请在 媒体 → 网页 中使用“测试网页”。',
+        edit: '编辑网页',
+        editPage: '编辑网页：{name}',
+        empty: '还没有网页。添加网页后，即可像其他媒体一样在播放列表中显示。',
+        otherMedia: '其他媒体',
+        screenshotOf: '{name} 的截图',
         actions: {
             wait: '等待',
             wait_for: '等待元素',

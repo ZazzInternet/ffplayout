@@ -1,5 +1,8 @@
 export const WEB_SOURCE_SCHEME = 'web://'
 
+/** Seconds a web page plays when it is added to a playlist; editable afterwards. */
+export const DEFAULT_WEB_DURATION = 60
+
 export const WEB_STEP_ACTIONS: WebStepAction[] = [
     'wait_for',
     'click',
