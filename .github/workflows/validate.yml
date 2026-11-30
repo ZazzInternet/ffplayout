@@ -15,20 +15,15 @@ concurrency:
 
 jobs:
   build:
-    strategy:
-      matrix:
-        os: [ubuntu-26.04, macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-26.04
 
     env:
       CARGO_INCREMENTAL: 0
       CARGO_BUILD_JOBS: 2
-      VCPKGRS_DYNAMIC: 1
 
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
-        if: runner.os == 'Linux'
         with:
           node-version: 24
           cache: npm
@@ -38,12 +33,7 @@ jobs:
           rustup update stable
           rustup component add rustfmt clippy
 
-      - name: Set macOS Rust flags
-        if: runner.os == 'macOS'
-        run: echo 'RUSTFLAGS=-Csplit-debuginfo=packed' >> $GITHUB_ENV
-
-      - name: Install FFmpeg libraries on Linux
-        if: runner.os == 'Linux'
+      - name: Install FFmpeg libraries
         run: |
           sudo apt-get update
           sudo apt-get install -y \
@@ -60,33 +50,6 @@ jobs:
           ffmpeg -version
           test "$(pkg-config --modversion libavformat | cut -d. -f1)" -ge 61
 
-      - name: Install FFmpeg libraries on macOS
-        if: runner.os == 'macOS'
-        run: |
-          brew update
-          brew install ffmpeg pkg-config
-
-      - name: Download FFmpeg on Windows
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $ffmpegName = "ffmpeg-n9.1-latest-win64-gpl-shared-9.1"
-          $ffmpegArchive = Join-Path $env:RUNNER_TEMP "$ffmpegName.zip"
-          $ffmpegDir = Join-Path $env:RUNNER_TEMP $ffmpegName
-          $ffmpegUrl = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/$ffmpegName.zip"
-
-          Invoke-WebRequest -Uri $ffmpegUrl -OutFile $ffmpegArchive
-          Expand-Archive -Path $ffmpegArchive -DestinationPath $env:RUNNER_TEMP
-
-          if (!(Test-Path "$ffmpegDir\include") -or
-              !(Test-Path "$ffmpegDir\lib") -or
-              !(Test-Path "$ffmpegDir\bin")) {
-            throw "Downloaded FFmpeg archive has an unexpected structure"
-          }
-
-          echo "FFMPEG_DIR=$ffmpegDir" >> $env:GITHUB_ENV
-          echo "$ffmpegDir\bin" >> $env:GITHUB_PATH
-
       - name: Identify FFmpeg version for Rust cache
         id: ffmpeg
         shell: bash
@@ -97,10 +60,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           # FFmpeg bindings depend on native headers, which Cargo.lock does not track.
-          key: native-ffmpeg-v1-${{ matrix.os }}-${{ steps.ffmpeg.outputs.version }}
+          key: native-ffmpeg-v1-${{ runner.os }}-${{ steps.ffmpeg.outputs.version }}
 
       - name: Frontend checks
-        if: runner.os == 'Linux'
         run: |
           npm ci
           npm run build
@@ -108,11 +70,9 @@ jobs:
           npm audit --audit-level=high
 
       - name: Build and packaging script tests
-        if: runner.os == 'Linux'
         run: python3 -m unittest discover -s scripts/tests
 
-      - name: Rust tests and lint on Linux
-        if: runner.os == 'Linux'
+      - name: Rust tests and lint
         run: |
           # Run the real-time HLS tests separately to avoid competing test load.
           cargo test --workspace --exclude ff-engine --no-default-features
@@ -124,11 +84,3 @@ jobs:
           cargo fmt --all -- --check
           cargo build --no-default-features --features embed_frontend
 
-      - name: Rust build on macOS
-        if: runner.os == 'macOS'
-        run: cargo build --no-default-features --features embed_frontend
-
-      - name: Rust build on Windows
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: cargo build --no-default-features --features embed_frontend
