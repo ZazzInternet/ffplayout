@@ -150,7 +150,7 @@ async function saveRecording() {
 
 <template>
     <div class="max-w-300 xs:pe-8">
-        <h2 class="pt-3 text-3xl">{{ t('config.recording') }}</h2>
+        <h1 class="page-title">{{ t('config.recording') }}</h1>
         <form v-if="configStore.playout.recording" class="mt-10 max-w-3xl" @submit.prevent="saveRecording">
             <fieldset class="fieldset rounded-box border border-base-300 p-4">
                 <label class="fieldset-label text-base-content">
@@ -175,7 +175,10 @@ async function saveRecording() {
                         >
                             {{ t('config.recordingCurrentStream') }}
                         </option>
-                        <option value="hls_variant" :disabled="!configuredOutputs.some((output) => output.mode === 'hls')">
+                        <option
+                            value="hls_variant"
+                            :disabled="!configuredOutputs.some((output) => output.mode === 'hls')"
+                        >
                             {{ t('config.recordingHlsVariant') }}
                         </option>
                         <option value="encode">{{ t('config.recordingEncode') }}</option>
@@ -238,7 +241,11 @@ async function saveRecording() {
                                     :key="choice.value"
                                     :value="choice.value"
                                     :disabled="
-                                        videoChoiceDisabled(setting.key, choice.value, configStore.playout.recording.video_options)
+                                        videoChoiceDisabled(
+                                            setting.key,
+                                            choice.value,
+                                            configStore.playout.recording.video_options,
+                                        )
                                     "
                                 >
                                     {{ encoderChoiceLabel(choice) }}

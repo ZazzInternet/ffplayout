@@ -144,7 +144,7 @@ async function onSubmitPlayout() {
 </script>
 <template>
     <div class="w-full max-w-4xl pb-10">
-        <h2 class="pt-3 text-3xl">{{ t('config.ingest') }}</h2>
+        <h1 class="page-title">{{ t('config.ingest') }}</h1>
         <form class="mt-6" @submit.prevent="onSubmitPlayout">
             <div class="md:pt-4">
                 <label class="form-control mb-2">

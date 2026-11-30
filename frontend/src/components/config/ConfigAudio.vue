@@ -107,8 +107,8 @@ async function saveAudio() {
 
 <template>
     <div class="w-full min-w-0 max-w-3xl xs:pe-8">
-        <h2 class="pt-3 text-3xl">{{ t('audio.title') }}</h2>
-        <form v-if="configStore.playout" class="mx-auto mt-10 w-full max-w-3xl" @submit.prevent="saveAudio">
+        <h1 class="page-title">{{ t('audio.title') }}</h1>
+        <form v-if="configStore.playout" class="mt-8 w-full max-w-3xl" @submit.prevent="saveAudio">
             <section class="grid gap-4 sm:grid-cols-2" :aria-label="t('audio.metersLabel')">
                 <div class="min-w-0 rounded-box border border-base-300 bg-base-200 p-4">
                     <div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">

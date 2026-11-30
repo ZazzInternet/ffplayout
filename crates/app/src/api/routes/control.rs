@@ -208,6 +208,7 @@ pub async fn control_playout(
 ///         "source": "/opt/tv-media/clip.mp4"
 ///       },
 ///       "index": 39,
+///       "running": true,
 ///       "ingest": false,
 ///       "ingest_listener_id": null,
 ///       "ingest_listener_name": null,
@@ -234,7 +235,13 @@ pub async fn media_current(
     }
     .ok_or_else(|| ServiceError::BadRequest(format!("Channel {id} not found!")))?;
 
-    let media_map = get_data_map(&manager).await;
+    let mut media_map = get_data_map(&manager).await;
+
+    // The current media survives a stop, so report the process state as well.
+    media_map.insert(
+        "running".to_string(),
+        serde_json::json!(manager.is_alive.load(Ordering::SeqCst)),
+    );
 
     Ok(Json(media_map))
 }

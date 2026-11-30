@@ -143,6 +143,7 @@ declare global {
         playlists: string
         storage: string
         timezone?: string
+        active?: boolean
     }
 
     interface GlobalSettings {

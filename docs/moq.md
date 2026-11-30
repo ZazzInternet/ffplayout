@@ -134,7 +134,7 @@ isolation is unavailable.
 ## Timing and status
 
 Browser status and playback diagnostics are disabled by default. In Vite development
-mode, open `/player?channel=ID&diagnostics=1` to opt in, then reload the page.
+mode, open `/channel/ID/player?diagnostics=1` to opt in, then reload the page.
 Production builds and the public player never run these measurements. Private
 connection-ticket renewal remains active independently of diagnostics.
 

@@ -130,7 +130,7 @@ onUnmounted(() => {
 <template>
     <div class="w-full max-w-4xl pb-10">
         <div class="flex flex-wrap items-center gap-3 pt-3">
-            <h2 class="text-3xl grow">{{ t('config.outputs') }}</h2>
+            <h1 class="page-title grow">{{ t('config.outputs') }}</h1>
             <button class="btn btn-sm" type="button" @click="configStore.getPlayoutOutputs()">
                 {{ t('config.outputRefresh') }}
             </button>

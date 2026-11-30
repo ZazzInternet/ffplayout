@@ -1,118 +1,332 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useHead } from '@unhead/vue'
-import { useRouter } from 'vue-router'
+import { useIntervalFn } from '@vueuse/core'
 
-import { locales } from '@/i18n'
-
-import { useAuth } from '@/stores/auth'
-import { useIndex } from '@/stores/index'
-import { useConfig } from '@/stores/config'
-
+import ChannelState from '@/components/channel/ChannelState.vue'
 import SystemStats from '@/components/SystemStats.vue'
 
-const { locale, t } = useI18n()
+import { stringFormatter } from '@/composables/helper'
+import { useChannelNav } from '@/composables/useChannelNav'
+import { usePolling } from '@/composables/usePolling'
+import { isWebSource } from '@/composables/webPages'
+import { useAuth } from '@/stores/auth'
+import { useChannelStatus, type ChannelStatus } from '@/stores/channelStatus'
+import { useConfig } from '@/stores/config'
+
+const { t } = useI18n()
+const { filename, secToHMS } = stringFormatter()
+const { sections, sectionLink } = useChannelNav()
+
 const authStore = useAuth()
 const configStore = useConfig()
-const indexStore = useIndex()
-const router = useRouter()
+const statusStore = useChannelStatus()
 
-const selectedLang = ref()
-const formError = ref('')
+const search = ref('')
+const now = ref(Date.now())
 
-onMounted(() => {
-    selectedLang.value = locales.find((loc: any) => loc.code === locale.value || loc.language === locale.value)
-})
+useIntervalFn(() => {
+    now.value = Date.now()
+}, 1000)
 
 useHead({
-    title: 'System',
+    title: computed(() => t('nav.channels')),
 })
 
-function toggleTheme() {
-    indexStore.darkMode = !indexStore.darkMode
+usePolling(() => statusStore.refresh(), 5000)
 
-    if (indexStore.darkMode) {
-        localStorage.setItem('theme', 'dark')
-        // document.documentElement.setAttribute('data-theme', 'dark')
-    } else {
-        localStorage.setItem('theme', 'light')
-        // document.documentElement.setAttribute('data-theme', 'light')
-    }
+const channels = computed(() => {
+    const term = search.value.trim().toLowerCase()
+
+    if (!term) return configStore.channels
+
+    return configStore.channels.filter(
+        (channel) => channel.name.toLowerCase().includes(term) || String(channel.id) === term,
+    )
+})
+
+const stoppedCount = computed(
+    () => configStore.channels.filter((channel) => statusStore.byId[channel.id]?.state === 'stopped').length,
+)
+
+function isOnAir(status?: ChannelStatus) {
+    return status?.state === 'onair' || status?.state === 'live'
 }
 
-async function logout() {
-    try {
-        await authStore.logout()
-        await router.push({ name: 'login' })
-    } catch (e) {
-        formError.value = e as string
-    }
+function nowPlaying(status?: ChannelStatus) {
+    if (!status || !isOnAir(status)) return ''
+    if (status.state === 'live') return status.ingestName || t('control.ingest')
+
+    return status.title || (isWebSource(status.source) ? t('web.page') : filename(status.source))
 }
 
-async function changeLang(lang: any) {
-    selectedLang.value = lang
-    locale.value = lang.code
-    localStorage.setItem('language', lang.code)
+/** The clip position, advanced locally between two readings. */
+function elapsed(status: ChannelStatus) {
+    const sinceRead = Math.max(0, (now.value - status.readAt) / 1000)
+
+    return Math.min(status.length, status.elapsed + sinceRead)
 }
 
-function channelLink(path: string) {
-    const channelId = configStore.channels[configStore.i]?.id
+function progress(status?: ChannelStatus) {
+    if (!status || status.state !== 'onair' || !(status.length > 0)) return undefined
 
-    return channelId ? { path, query: { channel: channelId } } : path
+    return Math.min(100, Math.max(0, (elapsed(status) / status.length) * 100))
+}
+
+function remaining(status?: ChannelStatus) {
+    if (!status || status.state !== 'onair' || !(status.length > 0)) return ''
+
+    return secToHMS(Math.max(0, status.length - elapsed(status)))
 }
 </script>
 <template>
-    <div class="w-full min-h-screen xs:h-full flex justify-center items-center">
-        <div class="flex flex-col justify-center items-center w-full p-5">
-            <SystemStats v-if="configStore.channels.length > 0" />
-
-            <div class="w-full flex flex-wrap justify-center gap-1 md:gap-0 md:join mt-5">
-                <RouterLink :to="channelLink('/player')" class="btn btn-primary join-item px-2">
-                    {{ t('button.player') }}
-                </RouterLink>
-                <RouterLink :to="channelLink('/media')" class="btn btn-primary join-item px-2">
-                    {{ t('button.media') }}
-                </RouterLink>
-                <RouterLink :to="channelLink('/graphics')" class="btn btn-primary join-item px-2">
-                    {{ t('graphicsPage.title') }}
-                </RouterLink>
-                <RouterLink :to="channelLink('/logging')" class="btn btn-primary join-item px-2">
-                    {{ t('button.logging') }}
-                </RouterLink>
-                <div class="dropdown">
-                    <div tabindex="0" role="button" class="btn btn-primary bg-primary/50 px-2 join-item">
-                        {{ selectedLang?.name }}
-                    </div>
-                    <ul tabindex="0" class="dropdown-content menu bg-base-100 rounded-box z-1 w-52 p-2 shadow-sm">
-                        <li v-for="lang in locales" :key="lang.code" :title="lang.name">
-                            <button class="px-1 py-2 rounded" @click="changeLang(lang)">
-                                {{ lang.name }}
-                            </button>
-                        </li>
-                    </ul>
+    <div class="home">
+        <div class="home-main">
+            <header class="flex flex-wrap items-end gap-3 mb-5">
+                <div class="grow">
+                    <h1 class="page-title">{{ t('nav.channels') }}</h1>
+                    <p class="text-base-content/70" role="status">
+                        {{ t('home.summary', { onair: statusStore.onAirCount, stopped: stoppedCount }) }}
+                    </p>
                 </div>
-                <RouterLink
-                    :to="channelLink('/configure')"
-                    class="btn btn-primary join-item px-2"
-                    :title="t('button.configure')"
-                >
-                    <i class="bi bi-gear text-[17px]" />
-                </RouterLink>
-                <label class="join-item btn btn-primary swap swap-rotate px-2">
+                <label v-if="configStore.channels.length > 6" class="input input-sm w-full xs:w-64">
+                    <i class="bi-search text-base-content/60" aria-hidden="true" />
                     <input
-                        type="checkbox"
-                        :checked="indexStore.darkMode"
-                        class="focus-within:outline-0!"
-                        @change="toggleTheme"
+                        v-model="search"
+                        type="search"
+                        :placeholder="t('home.search')"
+                        :aria-label="t('home.search')"
                     />
-                    <i class="swap-on bi bi-brightness-high text-[18px]"></i>
-                    <i class="swap-off bi bi-moon text-[18px]"></i>
                 </label>
-                <button class="btn btn-primary join-item px-2" @click="logout()" :title="t('button.logout')">
-                    <i class="bi bi-door-closed text-[18px]" />
-                </button>
-            </div>
+                <RouterLink
+                    v-if="authStore.role === 'global_admin'"
+                    :to="{ name: 'settings-channels' }"
+                    class="btn btn-sm"
+                >
+                    <i class="bi-gear" aria-hidden="true" />
+                    {{ t('home.manage') }}
+                </RouterLink>
+            </header>
+
+            <ul class="channel-grid">
+                <li v-for="channel in channels" :key="channel.id" class="channel-card">
+                    <RouterLink
+                        :to="sectionLink('player', channel.id)"
+                        class="channel-body"
+                        :aria-label="t('home.open', { name: channel.name })"
+                    >
+                        <div class="flex items-center gap-2">
+                            <ChannelState :state="statusStore.byId[channel.id]?.state" />
+                            <span class="ms-auto text-xs text-base-content/60 tabular-nums">#{{ channel.id }}</span>
+                        </div>
+
+                        <h2 class="text-xl font-semibold truncate mt-3" :title="channel.name">{{ channel.name }}</h2>
+
+                        <div class="now-playing">
+                            <template v-if="isOnAir(statusStore.byId[channel.id])">
+                                <i
+                                    :class="
+                                        statusStore.byId[channel.id]?.state === 'live' ? 'bi-broadcast' : 'bi-play-fill'
+                                    "
+                                    aria-hidden="true"
+                                />
+                                <span class="truncate" :title="nowPlaying(statusStore.byId[channel.id])">
+                                    {{ nowPlaying(statusStore.byId[channel.id]) || t('control.noClip') }}
+                                </span>
+                                <span
+                                    v-if="remaining(statusStore.byId[channel.id])"
+                                    class="ms-auto tabular-nums flex-none"
+                                >
+                                    -{{ remaining(statusStore.byId[channel.id]) }}
+                                </span>
+                            </template>
+                            <span v-else-if="statusStore.byId[channel.id]" class="text-base-content/60">
+                                {{
+                                    statusStore.byId[channel.id]?.state === 'unknown'
+                                        ? t('home.unknown')
+                                        : t('home.stopped')
+                                }}
+                            </span>
+                            <span v-else class="skeleton h-4 w-2/3" />
+                        </div>
+
+                        <div class="clip-progress" aria-hidden="true">
+                            <div
+                                class="clip-progress-fill"
+                                :class="{ 'is-live': statusStore.byId[channel.id]?.state === 'live' }"
+                                :style="{
+                                    width: `${
+                                        statusStore.byId[channel.id]?.state === 'live'
+                                            ? 100
+                                            : (progress(statusStore.byId[channel.id]) ?? 0)
+                                    }%`,
+                                }"
+                            />
+                        </div>
+                    </RouterLink>
+
+                    <nav class="channel-links" :aria-label="channel.name">
+                        <RouterLink
+                            v-for="section in sections"
+                            :key="section.key"
+                            :to="sectionLink(section.route, channel.id)"
+                            class="channel-link"
+                        >
+                            <i :class="section.icon" aria-hidden="true" />
+                            <span>{{ section.label }}</span>
+                        </RouterLink>
+                    </nav>
+                </li>
+            </ul>
+
+            <p v-if="channels.length === 0" class="text-base-content/70 py-10 text-center">
+                {{ t('home.noMatch') }}
+            </p>
         </div>
+
+        <aside class="home-aside" :aria-label="t('settings.status')">
+            <div class="flex items-center gap-2 mb-3">
+                <h2 class="font-semibold grow">{{ t('home.server') }}</h2>
+                <RouterLink :to="{ name: 'settings-status' }" class="link link-hover text-sm">
+                    {{ t('home.details') }}
+                </RouterLink>
+            </div>
+            <SystemStats v-if="configStore.channels.length > 0" compact />
+        </aside>
     </div>
 </template>
+<style scoped>
+.home {
+    display: grid;
+    gap: 1.5rem;
+    width: 100%;
+    max-width: 100rem;
+    margin: 0 auto;
+    padding: 1rem;
+}
+
+.home-aside {
+    align-self: start;
+    padding: 1rem;
+    border: 1px solid color-mix(in oklab, var(--color-base-content) 12%, transparent);
+    border-radius: 0.75rem;
+    background: var(--color-base-100);
+}
+
+@media (min-width: 64rem) {
+    .home {
+        grid-template-columns: minmax(0, 1fr) 20rem;
+        padding: 2rem;
+    }
+
+    .home-aside {
+        position: sticky;
+        top: calc(52px + 2rem);
+    }
+}
+
+.channel-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr));
+    gap: 1rem;
+}
+
+.channel-card {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    overflow: hidden;
+    border: 1px solid color-mix(in oklab, var(--color-base-content) 12%, transparent);
+    border-radius: 0.75rem;
+    background: var(--color-base-100);
+    transition:
+        border-color 150ms ease,
+        box-shadow 150ms ease;
+}
+
+.channel-card:hover,
+.channel-card:focus-within {
+    border-color: color-mix(in oklab, var(--color-accent) 70%, transparent);
+    box-shadow: 0 6px 20px rgb(0 0 0 / 0.14);
+}
+
+.channel-body {
+    display: block;
+    padding: 1rem 1rem 0;
+    cursor: pointer;
+}
+
+.now-playing {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    min-height: 1.5rem;
+    margin-top: 0.25rem;
+    font-size: 14px;
+}
+
+.clip-progress {
+    height: 4px;
+    margin-top: 0.75rem;
+    overflow: hidden;
+    border-radius: 999px;
+    background: color-mix(in oklab, var(--color-base-content) 10%, transparent);
+}
+
+.clip-progress-fill {
+    height: 100%;
+    border-radius: inherit;
+    background: var(--color-success);
+    transition: width 1s linear;
+}
+
+.clip-progress-fill.is-live {
+    background: var(--color-error);
+}
+
+.channel-links {
+    display: flex;
+    margin-top: 0.75rem;
+    border-top: 1px solid color-mix(in oklab, var(--color-base-content) 10%, transparent);
+}
+
+.channel-link {
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.15rem;
+    min-width: 0;
+    min-height: 52px;
+    padding: 0.25rem;
+    color: color-mix(in oklab, var(--color-base-content) 70%, transparent);
+    font-size: 12px;
+    transition:
+        background-color 150ms ease,
+        color 150ms ease;
+}
+
+.channel-link > i {
+    font-size: 16px;
+}
+
+.channel-link > span {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.channel-link:hover {
+    background: color-mix(in oklab, var(--color-base-content) 7%, transparent);
+    color: var(--color-base-content);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .clip-progress-fill {
+        transition: none;
+    }
+}
+</style>
