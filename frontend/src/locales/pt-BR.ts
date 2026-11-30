@@ -182,6 +182,12 @@ export default {
         wrongCode: 'Código de verificação incorreto!',
     },
     system: {
+        lastMinutes: 'Últimos {minutes} min',
+        waiting: 'Aguardando dados …',
+        cpuChart: 'Uso de CPU nos últimos {minutes} minutos',
+        memoryChart: 'Uso de memória nos últimos {minutes} minutos',
+        networkChart: 'Tráfego de rede nos últimos {minutes} minutos',
+        ffplayoutUses: 'ffplayout: {size}',
         cpu: 'CPU',
         cores: 'Núcleos',
         load: 'Carga de CPU',

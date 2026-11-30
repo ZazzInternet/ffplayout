@@ -5,7 +5,7 @@ import { useHead } from '@unhead/vue'
 import { useIntervalFn } from '@vueuse/core'
 
 import ChannelState from '@/components/channel/ChannelState.vue'
-import SystemStats from '@/components/SystemStats.vue'
+import ServerOverview from '@/components/system/ServerOverview.vue'
 
 import { stringFormatter } from '@/composables/helper'
 import { useChannelNav } from '@/composables/useChannelNav'
@@ -82,11 +82,24 @@ function remaining(status?: ChannelStatus) {
 </script>
 <template>
     <div class="home">
-        <div class="home-main">
-            <header class="flex flex-wrap items-end gap-3 mb-5">
+        <h1 class="sr-only">{{ t('nav.overview') }}</h1>
+
+        <ServerOverview v-if="configStore.channels.length > 0" class="home-server">
+            <template #title>
+                <h2 class="section-title">{{ t('home.server') }}</h2>
+            </template>
+            <template #actions>
+                <RouterLink :to="{ name: 'settings-status' }" class="link link-hover text-sm">
+                    {{ t('home.details') }}
+                </RouterLink>
+            </template>
+        </ServerOverview>
+
+        <section class="home-channels" aria-labelledby="channels-title">
+            <header class="flex flex-wrap items-end gap-3 mb-4">
                 <div class="grow">
-                    <h1 class="page-title">{{ t('nav.channels') }}</h1>
-                    <p class="text-base-content/70" role="status">
+                    <h2 id="channels-title" class="section-title">{{ t('nav.channels') }}</h2>
+                    <p class="text-sm text-base-content/70" role="status">
                         {{ t('home.summary', { onair: statusStore.onAirCount, stopped: stoppedCount }) }}
                     </p>
                 </div>
@@ -183,46 +196,32 @@ function remaining(status?: ChannelStatus) {
             <p v-if="channels.length === 0" class="text-base-content/70 py-10 text-center">
                 {{ t('home.noMatch') }}
             </p>
-        </div>
-
-        <aside class="home-aside" :aria-label="t('settings.status')">
-            <div class="flex items-center gap-2 mb-3">
-                <h2 class="font-semibold grow">{{ t('home.server') }}</h2>
-                <RouterLink :to="{ name: 'settings-status' }" class="link link-hover text-sm">
-                    {{ t('home.details') }}
-                </RouterLink>
-            </div>
-            <SystemStats v-if="configStore.channels.length > 0" compact />
-        </aside>
+        </section>
     </div>
 </template>
 <style scoped>
 .home {
-    display: grid;
-    gap: 1.5rem;
+    display: flex;
+    flex-direction: column;
+    gap: 2rem;
     width: 100%;
     max-width: 100rem;
     margin: 0 auto;
     padding: 1rem;
 }
 
-.home-aside {
-    align-self: start;
-    padding: 1rem;
-    border: 1px solid color-mix(in oklab, var(--color-base-content) 12%, transparent);
-    border-radius: 0.75rem;
-    background: var(--color-base-100);
+/* On small screens the channels come first; the server follows below. */
+.home-server {
+    order: 2;
 }
 
 @media (min-width: 64rem) {
     .home {
-        grid-template-columns: minmax(0, 1fr) 20rem;
-        padding: 2rem;
+        padding: 1.75rem 2rem 3rem;
     }
 
-    .home-aside {
-        position: sticky;
-        top: calc(52px + 2rem);
+    .home-server {
+        order: 0;
     }
 }
 
