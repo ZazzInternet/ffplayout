@@ -46,7 +46,8 @@ import { browseChannelPaths } from '@/composables/fileBrowser'
 import { stringFormatter, playlistOperations } from '@/composables/helper'
 import { createFilePreviewUrl, storagePreviewPath } from '@/composables/fileAccess'
 import { randomId } from '@/composables/randomId'
-import { isWebSource, webPlaylistItem } from '@/composables/webPages'
+import { DEFAULT_WEB_DURATION, isWebSource, webPlaylistItem } from '@/composables/webPages'
+import { useWebPages } from '@/stores/webPages'
 import { useAuth } from '@/stores/auth'
 import { useIndex } from '@/stores/index'
 import { useConfig } from '@/stores/config'
@@ -81,9 +82,10 @@ const showDeleteModal = ref(false)
 const showPlaylistGenerator = ref(false)
 const showWebModal = ref(false)
 
-const webPages = ref<WebPage[]>([])
+const webPageStore = useWebPages()
+const webPages = computed(() => webPageStore.pages)
 const webPageId = ref(0)
-const webDuration = ref(60)
+const webDuration = ref(DEFAULT_WEB_DURATION)
 
 const previewName = ref('')
 const previewUrl = ref('')
@@ -256,7 +258,7 @@ function previewBrowserFile(name: string) {
 
 async function openWebModal() {
     try {
-        webPages.value = await authFetch<WebPage[]>(`/api/web/${configStore.channels[configStore.i]?.id}`)
+        await webPageStore.load(configStore.channels[configStore.i]?.id)
     } catch (error) {
         indexStore.msgAlert('error', error instanceof Error ? error.message : String(error), 4)
         return

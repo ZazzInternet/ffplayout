@@ -117,10 +117,10 @@ const router = createRouter({
                     meta: { showHeader: true, roles: ['global_admin', 'channel_admin'] },
                 },
                 {
+                    // Web pages moved to the media view, next to the other media.
                     path: 'web',
                     name: 'configure-web',
-                    component: () => import('@/components/config/ConfigWeb.vue'),
-                    meta: { showHeader: true, roles: ['global_admin', 'channel_admin'] },
+                    redirect: (to) => ({ name: 'media', query: { ...to.query, section: 'web' } }),
                 },
                 {
                     path: 'outputs',

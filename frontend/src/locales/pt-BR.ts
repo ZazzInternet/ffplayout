@@ -150,6 +150,7 @@ export default {
     },
     ok: 'OK',
     cancel: 'Cancelar',
+    close: 'Fechar',
     socketConnected: 'Conexão de mensagens estabelecida',
     socketDisconnected: 'Conexão de mensagens encerrada',
     alert: {
@@ -760,8 +761,13 @@ export default {
         testFailedStep: 'O passo {step} falhou: {error}',
         playlistSource: 'Fonte na playlist',
         addToPlaylist: 'Adicionar página web à playlist',
-        noPages: 'Não há páginas web neste canal. Um administrador pode adicioná-las em Configurar → Páginas web.',
-        noPreview: 'Páginas web não têm pré-visualização. Use "Testar página" na configuração.',
+        noPages: 'Não há páginas web neste canal. Um administrador pode adicioná-las em Mídias → Páginas web.',
+        noPreview: 'Páginas web não têm pré-visualização. Use "Testar página" em Mídias → Páginas web.',
+        edit: 'Editar página',
+        editPage: 'Editar página web: {name}',
+        empty: 'Ainda não há páginas web. Adicione uma página para exibi-la numa playlist como qualquer outra mídia.',
+        otherMedia: 'Outras mídias',
+        screenshotOf: 'Captura de tela de {name}',
         actions: {
             wait: 'Aguardar',
             wait_for: 'Aguardar elemento',

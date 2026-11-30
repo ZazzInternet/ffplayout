@@ -147,6 +147,7 @@ export default {
     },
     ok: 'OK',
     cancel: 'Cancel',
+    close: 'Close',
     socketConnected: 'Message stream connected',
     socketDisconnected: 'Message stream disconnected',
     alert: {
@@ -752,8 +753,13 @@ export default {
         testFailedStep: 'Step {step} failed: {error}',
         playlistSource: 'Playlist source',
         addToPlaylist: 'Add web page to playlist',
-        noPages: 'No web pages exist for this channel. An administrator can add them under Configure → Web pages.',
-        noPreview: 'A web page has no preview. Use "Test page" in the configuration.',
+        noPages: 'This channel has no web pages. An administrator can add them under Media → Web pages.',
+        noPreview: 'A web page has no preview. Use "Test page" under Media → Web pages.',
+        edit: 'Edit page',
+        editPage: 'Edit web page: {name}',
+        empty: 'No web pages yet. Add a page to show it in a playlist like any other media.',
+        otherMedia: 'Other media',
+        screenshotOf: 'Screenshot of {name}',
         actions: {
             wait: 'Wait',
             wait_for: 'Wait for element',

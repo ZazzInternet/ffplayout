@@ -55,7 +55,9 @@ function rmId(path: string) {
 function newChannel() {
     channel.value.id = configStore.channels.length + 1
     channel.value.name = `Channel ${channel.value.id}`
-    channel.value.preview_url = `${window.location.protocol}//${window.location.host}/public/${channel.value.id}/live/master.m3u8`
+    // A new channel gets one HLS output with the playlist "stream". A master
+    // playlist only exists with adaptive variants or subtitles.
+    channel.value.preview_url = `${window.location.protocol}//${window.location.host}/public/${channel.value.id}/live/stream.m3u8`
     channel.value.public = `${rmId(channel.value.public)}/${channel.value.id}`
     channel.value.playlists = `${rmId(channel.value.playlists)}/${channel.value.id}`
     channel.value.storage = `${rmId(channel.value.storage)}/${channel.value.id}`

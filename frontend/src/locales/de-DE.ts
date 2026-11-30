@@ -149,6 +149,7 @@ export default {
     },
     ok: 'OK',
     cancel: 'Abbrechen',
+    close: 'Schließen',
     socketConnected: 'Nachrichtenverbindung hergestellt',
     socketDisconnected: 'Nachrichtenverbindung getrennt',
     alert: {
@@ -761,8 +762,13 @@ export default {
         playlistSource: 'Playlist-Quelle',
         addToPlaylist: 'Webseite zur Playlist hinzufügen',
         noPages:
-            'Für diesen Kanal gibt es keine Webseiten. Ein Administrator kann sie unter Konfigurieren → Webseiten anlegen.',
-        noPreview: 'Webseiten haben keine Vorschau. „Seite testen“ in der Konfiguration verwenden.',
+            'Für diesen Kanal gibt es keine Webseiten. Ein Administrator kann sie unter Medien → Webseiten anlegen.',
+        noPreview: 'Webseiten haben keine Vorschau. „Seite testen“ unter Medien → Webseiten verwenden.',
+        edit: 'Seite bearbeiten',
+        editPage: 'Webseite bearbeiten: {name}',
+        empty: 'Noch keine Webseiten. Fügen Sie eine Seite hinzu, um sie wie jedes andere Medium in einer Playlist zu zeigen.',
+        otherMedia: 'Weitere Medien',
+        screenshotOf: 'Bildschirmfoto von {name}',
         actions: {
             wait: 'Warten',
             wait_for: 'Auf Element warten',

@@ -32,7 +32,10 @@ The browser is searched on `PATH` as `google-chrome-stable`, `google-chrome`,
 
 #### Create a page
 
-Open **Configure → Web pages** (channel and global administrators) and enter:
+Web pages are media like video files. Open **Media**, select **Web pages**
+below the folders and use **New web page** (channel and global administrators).
+The list shows every page of the channel with buttons to test, edit and delete
+it; other users see the list only. In the editor enter:
 
 - **Name** and **Address (URL)**: only `http` and `https` addresses are allowed.
 - **Zoom**: works like the zoom of a desktop browser. The page always fills
@@ -77,7 +80,9 @@ tabs, like a desktop browser after F11. The **Full screen** step is for pages
 that offer their own full screen mode, such as a video player; alternatively
 press the key the page uses for it, for example `f`.
 
-**Test page** loads the page with its steps once without putting it on air. It
+**Test page**, in the editor or in the list, loads the page with its steps once
+without putting it on air. In the editor it tests the form including unsaved
+changes. It
 reports the failing step and shows a screenshot. The screenshot is taken when
 the lead time has passed, so it shows the picture the playlist entry begins
 with. If content is still missing there, increase the lead time or add a step
@@ -88,8 +93,11 @@ kept, so the steps always see the same starting point.
 
 #### Add a page to a playlist
 
-In the player, use **Add web page to playlist**, select the page and the
-duration. The entry references the page by id:
+In the player, open **Web pages** in the media sidebar and drag a page into
+the playlist, like a video file. It is added with a duration of one minute;
+change it in the entry's editor. Alternatively use **Add web page to
+playlist**, select the page and the duration. The entry references the page by
+id:
 
 ```json
 {

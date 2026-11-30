@@ -45,6 +45,8 @@ const CAPTURE_START_CHECK: Duration = Duration::from_millis(700);
 const SCREEN_MARGIN: u32 = 16;
 const AUDIO_SINK: &str = "ffplayout_web";
 const AUDIO_SAMPLE_RATE: u32 = 48_000;
+/// Enough to encode a full HD screen in real time.
+const CAPTURE_ENCODER_THREADS: &str = "4";
 /// Environment overrides for hosts where the browser is not on `PATH` or
 /// needs additional flags, for example `--no-sandbox` inside a container.
 const CHROME_ENV: &str = "FFPLAYOUT_WEB_CHROME";
@@ -203,6 +205,10 @@ impl Browser {
 
         command
             .args(["-hide_banner", "-nostdin", "-loglevel", "error", "-copyts"])
+            // The colour conversion of one screen is too small a job to
+            // spread over every core: the coordination costs more than the
+            // work itself.
+            .args(["-filter_threads", "1"])
             .args(["-thread_queue_size", "64", "-f", "x11grab"])
             .args(["-draw_mouse", "0", "-framerate", &fps.to_string()])
             .args(["-video_size", &format!("{width}x{height}")])
@@ -236,6 +242,10 @@ impl Browser {
             command
                 .args(["-c:v", "libx264", "-preset", "ultrafast"])
                 .args(["-tune", "zerolatency", "-crf", "12"])
+                // With `zerolatency` every thread encodes one slice of the
+                // frame. A few of them keep up with the screen; one per core
+                // only adds overhead.
+                .args(["-threads:v", CAPTURE_ENCODER_THREADS])
                 .args(["-maxrate", "40M", "-bufsize", "20M"]);
         } else {
             command.args(["-c:v", "mpeg2video", "-q:v", "2", "-bf", "0"]);
