@@ -122,7 +122,7 @@ page is shown for `out` seconds.
 - While a page is loading, the program shows black instead of a login form or
   a half-loaded page. A page that cannot be loaded stays black for its slot,
   and the reason is written to the channel log.
-- A running page needs about one CPU core for rendering and capturing at
+- A running page needs about half a CPU core for rendering and capturing at
   1280x720 and 25 fps, more for larger outputs and for pages with video or
   animations, and 0.5 to 1 GB of memory. The browser renders in software.
 - After a **Full screen** step ffplayout waits five seconds, until the browser
