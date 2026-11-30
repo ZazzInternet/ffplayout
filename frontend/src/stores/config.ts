@@ -104,6 +104,13 @@ export const useConfig = defineStore('config', {
         },
 
         selectChannel(channelId?: number) {
+            if (channelId === undefined) {
+                // Pages without a channel keep the last one, so returning to a
+                // channel page does not jump back to the first channel.
+                this.i = Math.min(this.i, Math.max(0, this.channels.length - 1))
+                return
+            }
+
             const index = this.channels.findIndex((channel) => channel.id === channelId)
             this.i = index >= 0 ? index : 0
         },

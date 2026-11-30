@@ -1,10 +1,196 @@
-import { createRouter, createWebHistory } from 'vue-router'
-// import { i18n } from '../i18n'
+import { createRouter, createWebHistory, type RouteLocation, type RouteRecordRaw } from 'vue-router'
 import HomeView from '@/views/HomeView.vue'
 import LoginView from '@/views/LoginView.vue'
 
 import { useAuth } from '@/stores/auth'
 import { useConfig } from '@/stores/config'
+
+const ADMINS = ['global_admin', 'channel_admin']
+const LAST_CHANNEL_KEY = 'channel'
+
+function first(value: unknown): string | undefined {
+    const single = Array.isArray(value) ? value[0] : value
+
+    return typeof single === 'string' ? single : undefined
+}
+
+/** The channel of an address from before channels were part of the path. */
+function legacyChannel(to: RouteLocation): string {
+    let saved: string | null = null
+
+    try {
+        saved = localStorage.getItem(LAST_CHANNEL_KEY)
+    } catch {
+        // The first channel is used when storage is blocked.
+    }
+
+    const channel = first(to.query.channel) ?? saved ?? '1'
+
+    return /^\d+$/.test(channel) ? channel : '1'
+}
+
+/** Redirects an address like `/player?channel=2` to the page of that channel. */
+function toChannel(name: string) {
+    return (to: RouteLocation) => {
+        const query = { ...to.query }
+        delete query.channel
+
+        return { name, params: { channel: legacyChannel(to) }, query }
+    }
+}
+
+// Everything that belongs to one channel lives below `/channel/<id>`.
+const channelRoutes: RouteRecordRaw[] = [
+    { path: '', redirect: { name: 'player' } },
+    {
+        path: 'player',
+        name: 'player',
+        component: () => import('@/views/PlayerView.vue'),
+        meta: { section: 'player' },
+    },
+    {
+        path: 'media',
+        name: 'media',
+        component: () => import('@/views/MediaView.vue'),
+        meta: { section: 'media' },
+    },
+    {
+        path: 'graphics',
+        component: () => import('@/views/GraphicsView.vue'),
+        meta: { section: 'graphics' },
+        children: [
+            {
+                path: '',
+                name: 'graphics-live',
+                component: () => import('@/components/graphics/GraphicsControl.vue'),
+            },
+            { path: 'text', name: 'graphics-text', component: () => import('@/views/MessageView.vue') },
+            {
+                path: 'logo',
+                name: 'graphics-logo',
+                component: () => import('@/components/graphics/ProgramLogoEditor.vue'),
+            },
+            {
+                path: 'settings',
+                name: 'graphics-settings',
+                component: () => import('@/components/graphics/GraphicsCacheSettings.vue'),
+            },
+        ],
+    },
+    {
+        path: 'logs',
+        name: 'logging',
+        component: () => import('@/views/LoggingView.vue'),
+        meta: { section: 'logging' },
+    },
+    {
+        path: 'settings',
+        component: () => import('@/views/ConfigureView.vue'),
+        meta: { section: 'settings', roles: ADMINS },
+        children: [
+            { path: '', redirect: { name: 'configure-channel' } },
+            {
+                path: 'channel',
+                name: 'configure-channel',
+                component: () => import('@/components/config/ConfigChannel.vue'),
+            },
+            {
+                path: 'playout',
+                name: 'configure-general',
+                component: () => import('@/components/config/ConfigGeneral.vue'),
+            },
+            {
+                path: 'ingest',
+                name: 'configure-ingest',
+                component: () => import('@/components/config/ConfigIngest.vue'),
+            },
+            {
+                path: 'audio',
+                name: 'configure-audio',
+                component: () => import('@/components/config/ConfigAudio.vue'),
+            },
+            {
+                path: 'recording',
+                name: 'configure-recording',
+                component: () => import('@/components/config/ConfigRecording.vue'),
+            },
+            {
+                path: 'outputs',
+                name: 'configure-outputs',
+                component: () => import('@/components/config/ConfigOutputs.vue'),
+            },
+        ],
+    },
+]
+
+// Settings of the installation and of the signed-in user, independent of a channel.
+const settingsRoutes: RouteRecordRaw[] = [
+    { path: '', redirect: { name: 'settings-account' } },
+    {
+        path: 'account',
+        name: 'settings-account',
+        component: () => import('@/components/settings/SettingsAccount.vue'),
+    },
+    {
+        path: 'appearance',
+        name: 'settings-appearance',
+        component: () => import('@/components/settings/SettingsAppearance.vue'),
+    },
+    {
+        path: 'channels',
+        name: 'settings-channels',
+        component: () => import('@/components/settings/SettingsChannels.vue'),
+        meta: { roles: ['global_admin'] },
+    },
+    {
+        path: 'users',
+        name: 'settings-users',
+        component: () => import('@/components/settings/SettingsUsers.vue'),
+        meta: { roles: ['global_admin'] },
+    },
+    {
+        path: 'notifications',
+        name: 'settings-notifications',
+        component: () => import('@/components/config/ConfigGlobal.vue'),
+        meta: { roles: ['global_admin'] },
+    },
+    {
+        path: 'status',
+        name: 'settings-status',
+        component: () => import('@/components/settings/SettingsStatus.vue'),
+    },
+]
+
+// Addresses from before the channel and the system settings were separated.
+const legacyRoutes: RouteRecordRaw[] = [
+    { path: '/player', redirect: toChannel('player') },
+    { path: '/media', redirect: toChannel('media') },
+    { path: '/message', redirect: toChannel('graphics-text') },
+    { path: '/graphics', redirect: toChannel('graphics-live') },
+    { path: '/graphics/text', redirect: toChannel('graphics-text') },
+    { path: '/graphics/logo', redirect: toChannel('graphics-logo') },
+    { path: '/graphics/settings', redirect: toChannel('graphics-settings') },
+    { path: '/logging', redirect: toChannel('logging') },
+    { path: '/configure', redirect: toChannel('configure-channel') },
+    { path: '/configure/channel', redirect: toChannel('configure-channel') },
+    { path: '/configure/general', redirect: toChannel('configure-general') },
+    { path: '/configure/ingest', redirect: toChannel('configure-ingest') },
+    { path: '/configure/audio', redirect: toChannel('configure-audio') },
+    { path: '/configure/recording', redirect: toChannel('configure-recording') },
+    { path: '/configure/outputs', redirect: toChannel('configure-outputs') },
+    { path: '/configure/preview', redirect: toChannel('configure-outputs') },
+    {
+        // Web pages are managed in the media view, next to the other media.
+        path: '/configure/web',
+        redirect: (to) => ({
+            name: 'media',
+            params: { channel: legacyChannel(to) },
+            query: { section: 'web' },
+        }),
+    },
+    { path: '/configure/user', redirect: { name: 'settings-account' } },
+    { path: '/configure/global', redirect: { name: 'settings-notifications' } },
+]
 
 const router = createRouter({
     history: createWebHistory(import.meta.env.BASE_URL),
@@ -22,12 +208,6 @@ const router = createRouter({
             meta: { public: true, showHeader: false },
         },
         {
-            path: '/',
-            name: 'home',
-            component: HomeView,
-            meta: { showHeader: false },
-        },
-        {
             path: '/verification',
             name: 'verification',
             component: () => import('@/views/VerificationView.vue'),
@@ -40,119 +220,24 @@ const router = createRouter({
             meta: { public: true, showHeader: false },
         },
         {
-            path: '/player',
-            name: 'player',
-            component: () => import('@/views/PlayerView.vue'),
-            meta: { showHeader: true },
+            path: '/',
+            name: 'home',
+            component: HomeView,
+            meta: { showHeader: true, area: 'home' },
         },
         {
-            path: '/media',
-            name: 'media',
-            component: () => import('@/views/MediaView.vue'),
-            meta: { showHeader: true },
+            path: '/channel/:channel(\\d+)',
+            meta: { showHeader: true, area: 'channel' },
+            children: channelRoutes,
         },
         {
-            path: '/message',
-            name: 'message',
-            redirect: (to) => ({ name: 'graphics-text', query: to.query }),
+            path: '/settings',
+            component: () => import('@/views/SettingsView.vue'),
+            meta: { showHeader: true, area: 'settings' },
+            children: settingsRoutes,
         },
-        {
-            path: '/graphics',
-            component: () => import('@/views/GraphicsView.vue'),
-            meta: { showHeader: true },
-            children: [
-                {
-                    path: '',
-                    name: 'graphics-live',
-                    component: () => import('@/components/graphics/GraphicsControl.vue'),
-                },
-                { path: 'text', name: 'graphics-text', component: () => import('@/views/MessageView.vue') },
-                {
-                    path: 'logo',
-                    name: 'graphics-logo',
-                    component: () => import('@/components/graphics/ProgramLogoEditor.vue'),
-                },
-                {
-                    path: 'settings',
-                    name: 'graphics-settings',
-                    component: () => import('@/components/graphics/GraphicsCacheSettings.vue'),
-                },
-            ],
-        },
-        {
-            path: '/logging',
-            name: 'logging',
-            component: () => import('@/views/LoggingView.vue'),
-            meta: { showHeader: true },
-        },
-        {
-            path: '/configure',
-            name: 'configure',
-            component: () => import('@/views/ConfigureView.vue'),
-            meta: { showHeader: true },
-            redirect: { name: 'configure-channel' },
-            children: [
-                {
-                    path: 'channel',
-                    name: 'configure-channel',
-                    component: () => import('@/components/config/ConfigChannel.vue'),
-                    meta: { showHeader: true, roles: ['global_admin', 'channel_admin', 'user'] },
-                },
-                {
-                    path: 'general',
-                    name: 'configure-general',
-                    component: () => import('@/components/config/ConfigGeneral.vue'),
-                    meta: { showHeader: true, roles: ['global_admin', 'channel_admin'] },
-                },
-                {
-                    path: 'ingest',
-                    name: 'configure-ingest',
-                    component: () => import('@/components/config/ConfigIngest.vue'),
-                    meta: { showHeader: true, roles: ['global_admin', 'channel_admin'] },
-                },
-                {
-                    path: 'audio',
-                    name: 'configure-audio',
-                    component: () => import('@/components/config/ConfigAudio.vue'),
-                    meta: { showHeader: true, roles: ['global_admin', 'channel_admin'] },
-                },
-                {
-                    // Web pages moved to the media view, next to the other media.
-                    path: 'web',
-                    name: 'configure-web',
-                    redirect: (to) => ({ name: 'media', query: { ...to.query, section: 'web' } }),
-                },
-                {
-                    path: 'outputs',
-                    name: 'configure-outputs',
-                    component: () => import('@/components/config/ConfigOutputs.vue'),
-                    meta: { showHeader: true, roles: ['global_admin', 'channel_admin'] },
-                },
-                {
-                    path: 'preview',
-                    name: 'configure-preview',
-                    redirect: (to) => ({ name: 'configure-outputs', query: to.query }),
-                },
-                {
-                    path: 'recording',
-                    name: 'configure-recording',
-                    component: () => import('@/components/config/ConfigRecording.vue'),
-                    meta: { showHeader: true, roles: ['global_admin', 'channel_admin'] },
-                },
-                {
-                    path: 'user',
-                    name: 'configure-user',
-                    component: () => import('@/components/config/ConfigUser.vue'),
-                    meta: { showHeader: true, roles: ['global_admin', 'channel_admin', 'user'] },
-                },
-                {
-                    path: 'global',
-                    name: 'configure-global',
-                    component: () => import('@/components/config/ConfigGlobal.vue'),
-                    meta: { showHeader: true, roles: ['global_admin'] },
-                },
-            ],
-        },
+        ...legacyRoutes,
+        { path: '/:pathMatch(.*)*', redirect: { name: 'home' } },
     ],
 })
 
@@ -183,7 +268,6 @@ router.beforeEach(async (to) => {
     }
 
     if (!auth.isLogin && !isPublicRoute) {
-        // const loc = i18n.locale.value === 'en-US' ? '' : `${i18n.locale.value}/`
         return { name: 'login' }
     }
 
@@ -192,15 +276,29 @@ router.beforeEach(async (to) => {
     }
 
     if (!isPublicRoute) {
-        const channelQuery = Array.isArray(to.query.channel) ? to.query.channel[0] : to.query.channel
-        const channelId = channelQuery ? Number(channelQuery) : undefined
-        await configStore.configInit(Number.isSafeInteger(channelId) ? channelId : undefined)
+        const channelParam = first(to.params.channel)
+        const channelId = channelParam ? Number(channelParam) : undefined
+
+        await configStore.configInit(channelId)
+
+        if (channelId !== undefined) {
+            // A channel that does not exist or is not assigned to this user.
+            if (configStore.channels[configStore.i]?.id !== channelId) {
+                return { name: 'home' }
+            }
+
+            try {
+                localStorage.setItem(LAST_CHANNEL_KEY, String(channelId))
+            } catch {
+                // Only old addresses without a channel depend on this.
+            }
+        }
     }
 
     const allowedRoles = to.meta.roles as string[] | undefined
 
     if (allowedRoles && !allowedRoles.includes(auth.role)) {
-        return { name: 'configure-channel' }
+        return { name: 'home' }
     }
 
     return

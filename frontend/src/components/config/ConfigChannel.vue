@@ -1,9 +1,7 @@
 <script setup lang="ts">
-import { ref, onMounted, watch } from 'vue'
+import { computed, ref, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
-import dayjs from 'dayjs'
 import { isEqual } from 'es-toolkit/predicate'
 import { cloneDeep } from 'es-toolkit/object'
 
@@ -17,8 +15,6 @@ import { useConfig } from '@/stores/config'
 import { useMedia } from '@/stores/media'
 
 const { t } = useI18n()
-const route = useRoute()
-const router = useRouter()
 const authStore = useAuth()
 const configStore = useConfig()
 const mediaStore = useMedia()
@@ -26,6 +22,15 @@ const indexStore = useIndex()
 const { i } = storeToRefs(useConfig())
 
 const saved = ref(true)
+
+// The saved zone may be an alias such as "Etc/UTC" that the browser does not list.
+const timezones = computed(() => {
+    const zones = Intl.supportedValuesOf('timeZone')
+    const current = channel.value.timezone
+
+    return current && !zones.includes(current) ? [current, ...zones] : zones
+})
+
 const channel = ref({} as Channel)
 const channelOrig = ref({} as Channel)
 
@@ -37,6 +42,8 @@ onMounted(() => {
 watch([i], () => {
     if (configStore.channels[i.value]) {
         channel.value = cloneDeep(configStore.channels[i.value] ?? ({} as Channel))
+        channelOrig.value = cloneDeep(configStore.channels[i.value] ?? ({} as Channel))
+        saved.value = true
     }
 })
 
@@ -46,45 +53,6 @@ function isChanged() {
     } else {
         saved.value = false
     }
-}
-
-function rmId(path: string) {
-    return path.replace(/\/\d+$/, '')
-}
-
-function newChannel() {
-    channel.value.id = configStore.channels.length + 1
-    channel.value.name = `Channel ${channel.value.id}`
-    // A new channel gets one HLS output with the playlist "stream". A master
-    // playlist only exists with adaptive variants or subtitles.
-    channel.value.preview_url = `${window.location.protocol}//${window.location.host}/public/${channel.value.id}/live/stream.m3u8`
-    channel.value.public = `${rmId(channel.value.public)}/${channel.value.id}`
-    channel.value.playlists = `${rmId(channel.value.playlists)}/${channel.value.id}`
-    channel.value.storage = `${rmId(channel.value.storage)}/${channel.value.id}`
-    channel.value.timezone = dayjs.tz.guess()
-
-    saved.value = false
-}
-
-async function addNewChannel() {
-    await authFetch<Channel>('/api/channel', {
-        method: 'POST',
-        headers: { ...configStore.contentType, ...authStore.authHeader },
-        body: JSON.stringify(channel.value),
-    })
-        .then((chl) => {
-            configStore.channels.push(cloneDeep(chl as Channel))
-            configStore.channelsRaw.push(chl as Channel)
-            configStore.configCount = configStore.channels.length
-            configStore.timezone = channel.value.timezone || 'UTC'
-            configStore.selectChannel(chl.id)
-            void router.replace({ path: route.path, query: { ...route.query, channel: chl.id } })
-
-            indexStore.msgAlert('success', t('config.updateChannelSuccess'), 2)
-        })
-        .catch((cause: unknown) => {
-            indexStore.msgAlert('error', cause instanceof Error ? cause.message : t('config.updateChannelFailed'), 8)
-        })
 }
 
 async function updateChannel() {
@@ -126,72 +94,28 @@ async function updateChannel() {
         })
 }
 
-async function addUpdateChannel() {
-    /*
-        Save or update channel settings.
-    */
-    if (!saved.value) {
-        saved.value = true
+async function saveChannel() {
+    if (saved.value) return
 
-        if (configStore.channels[i.value]?.id !== channel.value.id) {
-            await addNewChannel()
-        } else {
-            await updateChannel()
-        }
+    saved.value = true
 
-        await configStore.getPlayoutConfig()
-        await configStore.getPlayoutOutputs()
-        await configStore.getUserConfig()
-        await mediaStore.getTree('')
-    }
+    await updateChannel()
+    await configStore.getPlayoutConfig()
+    await configStore.getPlayoutOutputs()
+    await configStore.getUserConfig()
+    await mediaStore.getTree('')
 }
 
 function resetChannel() {
     channel.value = cloneDeep(configStore.channels[i.value] ?? ({} as Channel))
     saved.value = true
 }
-
-async function deleteChannel() {
-    if (channel.value.id === 1) {
-        indexStore.msgAlert('warning', t('config.errorChannelDelete'), 2)
-        return
-    }
-
-    try {
-        await authFetch(`/api/channel/${channel.value.id}`, {
-            method: 'DELETE',
-            headers: authStore.authHeader,
-        })
-    } catch {
-        indexStore.msgAlert('error', t('config.deleteChannelFailed'), 2)
-        return
-    }
-
-    await configStore.getChannelConfig()
-    const previousChannel = configStore.channels[Math.max(0, i.value - 1)]
-    configStore.selectChannel(previousChannel?.id)
-    await configStore.getPlayoutConfig()
-    await configStore.getPlayoutOutputs()
-    await configStore.getUserConfig()
-    await mediaStore.getTree('')
-
-    const selectedChannel = configStore.channels[configStore.i]?.id
-    if (selectedChannel) {
-        await router.replace({ path: route.path, query: { ...route.query, channel: selectedChannel } })
-    }
-
-    indexStore.msgAlert('success', t('config.deleteChannelSuccess'), 2)
-}
 </script>
 <template>
     <div v-if="channel" class="w-full max-w-200">
-        <h2 class="pt-3 text-3xl">{{ t('config.channelConf') }} ({{ channel.id }})</h2>
-        <div class="w-full flex justify-end my-4">
-            <button v-if="authStore.role === 'global_admin'" class="btn btn-sm btn-primary" @click="newChannel()">
-                {{ t('config.addChannel') }}
-            </button>
-        </div>
-        <div class="w-full flex flex-col gap-1">
+        <h1 class="page-title">{{ t('config.channelConf') }}</h1>
+        <p class="page-lead">{{ t('settings.channelIdentityHelp') }}</p>
+        <div class="w-full flex flex-col gap-1 mt-5">
             <fieldset class="fieldset">
                 <legend class="fieldset-legend">{{ t('config.name') }}</legend>
                 <input
@@ -200,7 +124,7 @@ async function deleteChannel() {
                     name="name"
                     :placeholder="t('config.typeHere')"
                     class="input w-full focus:border-base-content/30 focus:outline-base-content/30"
-                    @keyup="isChanged"
+                    @input="isChanged"
                     :disabled="authStore.role === 'user'"
                 />
             </fieldset>
@@ -212,7 +136,7 @@ async function deleteChannel() {
                     type="text"
                     name="preview_url"
                     class="input w-full focus:border-base-content/30 focus:outline-base-content/30"
-                    @keyup="isChanged"
+                    @input="isChanged"
                     :disabled="authStore.role === 'user'"
                 />
             </fieldset>
@@ -224,7 +148,7 @@ async function deleteChannel() {
                     type="text"
                     name="extra_extensions"
                     class="input w-full focus:border-base-content/30 focus:outline-base-content/30"
-                    @keyup="isChanged"
+                    @input="isChanged"
                     :disabled="authStore.role === 'user'"
                 />
             </fieldset>
@@ -243,7 +167,7 @@ async function deleteChannel() {
                         type="text"
                         name="public"
                         class="input w-full focus:border-base-content/30 focus:outline-base-content/30"
-                        @keyup="isChanged"
+                        @input="isChanged"
                     />
                 </fieldset>
 
@@ -254,7 +178,7 @@ async function deleteChannel() {
                         type="text"
                         name="playlists"
                         class="input w-full focus:border-base-content/30 focus:outline-base-content/30"
-                        @keyup="isChanged"
+                        @input="isChanged"
                     />
                 </fieldset>
 
@@ -265,14 +189,14 @@ async function deleteChannel() {
                         type="text"
                         name="storage"
                         class="input w-full focus:border-base-content/30 focus:outline-base-content/30"
-                        @keyup="isChanged"
+                        @input="isChanged"
                     />
                 </fieldset>
 
                 <fieldset class="fieldset">
                     <legend class="fieldset-legend">{{ t('config.timezone') }}</legend>
                     <select v-model="channel.timezone" class="select select-md w-full max-w-xs" @change="isChanged">
-                        <option v-for="zone in Intl.supportedValuesOf('timeZone')" :key="zone" :value="zone">
+                        <option v-for="zone in timezones" :key="zone" :value="zone">
                             {{ zone }}
                         </option>
                     </select>
@@ -280,22 +204,29 @@ async function deleteChannel() {
             </template>
 
             <div v-if="authStore.role !== 'user'" class="my-5 flex gap-1">
-                <button class="btn" :class="saved ? 'btn-primary' : 'btn-error'" @click="addUpdateChannel()">
+                <button
+                    class="btn"
+                    :class="saved ? 'btn-primary' : 'btn-accent'"
+                    :disabled="saved"
+                    @click="saveChannel()"
+                >
                     {{ t('config.save') }}
                 </button>
                 <button
-                    v-if="
-                        authStore.role === 'global_admin' && configStore.channels.length > 1 && channel.id > 1 && saved
-                    "
-                    class="btn btn-primary"
-                    @click="deleteChannel()"
+                    v-if="!saved"
+                    class="btn btn-primary text-xl"
+                    :title="t('graphicsPage.resetEdits')"
+                    :aria-label="t('graphicsPage.resetEdits')"
+                    @click="resetChannel()"
                 >
-                    {{ t('config.delete') }}
-                </button>
-                <button v-if="!saved" class="btn btn-primary text-xl" @click="resetChannel()">
-                    <i class="bi-arrow-repeat" />
+                    <i class="bi-arrow-repeat" aria-hidden="true" />
                 </button>
             </div>
+            <p v-if="authStore.role === 'global_admin'" class="text-sm text-base-content/70">
+                <RouterLink :to="{ name: 'settings-channels' }" class="link">{{
+                    t('settings.manageChannels')
+                }}</RouterLink>
+            </p>
         </div>
         <GenericModal
             :title="t('config.restartTile')"

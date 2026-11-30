@@ -11,7 +11,7 @@ const { t } = useI18n()
 
 <template>
     <div>
-        <div role="status" class="alert text-black!" :class="result.success ? 'alert-success' : 'alert-error'">
+        <div role="status" class="alert" :class="result.success ? 'alert-success' : 'alert-error'">
             <i :class="result.success ? 'bi-check-circle' : 'bi-exclamation-triangle'" aria-hidden="true" />
             <span v-if="result.success">{{ t('web.testSuccess') }}</span>
             <span v-else-if="result.failed_step">

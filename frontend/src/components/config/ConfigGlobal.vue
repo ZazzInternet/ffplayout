@@ -76,9 +76,10 @@ async function save() {
 
 <template>
     <div v-if="authStore.role === 'global_admin'" class="w-full max-w-200">
-        <h2 class="pt-3 text-3xl">{{ t('config.global') }}</h2>
+        <h1 class="page-title">{{ t('settings.notifications') }}</h1>
+        <p class="page-lead">{{ t('settings.notificationsHelp') }}</p>
         <form v-if="!loading" class="mt-5 flex flex-col gap-1" @submit.prevent="save">
-            <h3 class="text-xl">{{ t('config.smtp') }}</h3>
+            <h2 class="section-title">{{ t('config.smtp') }}</h2>
             <fieldset class="fieldset">
                 <legend class="fieldset-legend">{{ t('config.smtpServer') }}</legend>
                 <input v-model="settings.smtp_server" type="text" class="input w-full" name="smtp_server" />
@@ -109,7 +110,7 @@ async function save() {
                 </label>
             </fieldset>
 
-            <h3 class="mt-6 text-xl">{{ t('config.notification') }}</h3>
+            <h2 class="section-title mt-6">{{ t('config.notification') }}</h2>
             <fieldset class="fieldset">
                 <legend class="fieldset-legend">{{ t('config.notificationServer') }}</legend>
                 <input

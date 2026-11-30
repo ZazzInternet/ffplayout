@@ -8,24 +8,33 @@
     default: false;
     color-scheme: light;
 
-    --color-primary: #e0e0e0;
-    --color-primary-content: #222222;
-    --color-base-content: #222222;
-    --color-secondary: #c7c7c7;
+    --color-primary: #e3e6ea;
+    --color-primary-content: #1d2228;
+    --color-base-content: #1d2228;
+    --color-secondary: #c9ced6;
     --color-secondary-content: #000000;
     --color-accent: #f28c1b;
+    --color-accent-content: #1f1300;
     --color-base-100: #ffffff;
-    --color-base-200: #f2f5f7;
-    --color-base-300: #e5e6e6;
+    --color-base-200: #f3f5f8;
+    --color-base-300: #e4e7ec;
     --color-neutral: #2b3440;
+    --color-neutral-content: #f3f5f8;
     --color-neutral-focus: #343232;
-    --color-info: #0000ff;
-    --color-success: #008000;
-    --color-warning: #d87708;
-    --color-error: #b90202;
+    --color-info: #1d6fd6;
+    --color-info-content: #ffffff;
+    --color-success: #15803d;
+    --color-success-content: #ffffff;
+    --color-warning: #c96a04;
+    --color-warning-content: #ffffff;
+    --color-error: #c42b1c;
+    --color-error-content: #ffffff;
+    --radius-selector: 0.5rem;
+    --radius-field: 0.5rem;
+    --radius-box: 0.75rem;
     --base-100: #ffffff;
-    --base-200: #f2f5f7;
-    --base-300: #e5e6e6;
+    --base-200: #f3f5f8;
+    --base-300: #e4e7ec;
     --my-accent: #f28c1b;
     --my-glow: #c0c0c0;
     --my-purple: #701a75;
@@ -39,24 +48,33 @@
     default: true;
     color-scheme: dark;
 
-    --color-primary: #3b3b3b;
-    --color-primary-content: #dfdfdf;
-    --color-base-content: #dfdfdf;
+    --color-primary: #343a43;
+    --color-primary-content: #e6e8eb;
+    --color-base-content: #e6e8eb;
     --color-secondary: #d3d3d3;
     --color-secondary-content: #000000;
     --color-accent: #f28c1b;
-    --color-base-100: #313131;
-    --color-base-200: #222222;
-    --color-base-300: #1c1c1c;
+    --color-accent-content: #1f1300;
+    --color-base-100: #23272e;
+    --color-base-200: #181b20;
+    --color-base-300: #111317;
     --color-neutral: #272626;
+    --color-neutral-content: #e6e8eb;
     --color-neutral-focus: #343232;
-    --color-info: #0000ff;
-    --color-success: #008000;
-    --color-warning: #f28c1b;
-    --color-error: #ff3c00;
-    --base-100: #313131;
-    --base-200: #222222;
-    --base-300: #1c1c1c;
+    --color-info: #4c9aff;
+    --color-info-content: #06121f;
+    --color-success: #3ccb7f;
+    --color-success-content: #04170c;
+    --color-warning: #f5a524;
+    --color-warning-content: #1f1300;
+    --color-error: #ff5c47;
+    --color-error-content: #1f0603;
+    --radius-selector: 0.5rem;
+    --radius-field: 0.5rem;
+    --radius-box: 0.75rem;
+    --base-100: #23272e;
+    --base-200: #181b20;
+    --base-300: #111317;
     --my-accent: #f28c1b;
     --my-glow: #5d5d5d;
     --my-purple: #ad7fa8;
@@ -100,23 +118,72 @@
 }
 
 .alert-info {
-    @apply text-info-content border-info;
+    @apply border-info;
     --alert-color: var(--color-info);
 }
 
 .alert-success {
-    @apply text-success-content border-success;
+    @apply border-success;
     --alert-color: var(--color-success);
 }
 
 .alert-warning {
-    @apply text-warning-content border-warning;
+    @apply border-warning;
     --alert-color: var(--color-warning);
 }
 
 .alert-error {
-    @apply text-error-content border-error;
+    @apply border-error;
     --alert-color: var(--color-error);
+}
+
+/* ----------------------------------------------------------------------------
+page structure
+-----------------------------------------------------------------------------*/
+
+.page-title {
+    font-size: 24px;
+    font-weight: 600;
+    line-height: 1.25;
+}
+
+.page-lead {
+    max-width: 44rem;
+    margin-top: 0.25rem;
+    color: color-mix(in oklab, var(--color-base-content) 70%, transparent);
+}
+
+.section-title {
+    font-size: 17px;
+    font-weight: 600;
+}
+
+.data-card {
+    border: 1px solid color-mix(in oklab, var(--color-base-content) 12%, transparent);
+    border-radius: 0.75rem;
+    background: var(--color-base-100);
+}
+
+.skip-link {
+    position: fixed;
+    top: 0.5rem;
+    left: 0.5rem;
+    z-index: 100;
+    padding: 0.5rem 0.9rem;
+    border-radius: 0.5rem;
+    background: var(--color-accent);
+    color: var(--color-accent-content);
+    font-weight: 600;
+    transform: translateY(-200%);
+}
+
+.skip-link:focus {
+    transform: none;
+}
+
+:where(a, button, summary, [role='button'], [tabindex]):focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
 }
 
 @font-face {

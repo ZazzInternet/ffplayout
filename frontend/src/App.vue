@@ -1,36 +1,33 @@
 <script setup lang="ts">
-import { computed, ref, onBeforeMount } from 'vue'
+import { computed, onBeforeMount } from 'vue'
 import { RouterView, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useHead } from '@unhead/vue'
 
+import { usePreferences } from '@/composables/usePreferences'
 import { useIndex } from '@/stores/index'
 
 import AlertMsg from '@/components/utils/AlertMsg.vue'
-import HeaderMenu from '@/components/HeaderMenu.vue'
+import AppHeader from '@/components/AppHeader.vue'
 
 const { locale } = useI18n()
 const indexStore = useIndex()
 const route = useRoute()
+const { theme, setTheme } = usePreferences()
 
 const darkThemeMq = window.matchMedia('(prefers-color-scheme: dark)')
-const theme = ref(localStorage.getItem('theme'))
-
-const preferDark = computed(() => {
-    return theme.value === 'dark' || (!theme.value && darkThemeMq.matches)
-})
 
 onBeforeMount(() => {
-    indexStore.darkMode = preferDark.value
+    setTheme(theme.value)
 
-    darkThemeMq.addEventListener('change', (e) => {
-        indexStore.darkMode = e.matches
+    darkThemeMq.addEventListener('change', () => {
+        // An explicit choice wins over the system setting.
+        if (theme.value === 'system') setTheme('system')
     })
 
     window.addEventListener('storage', (e) => {
         if (e.key === 'theme') {
-            theme.value = e.newValue
-            indexStore.darkMode = preferDark.value
+            setTheme(e.newValue === 'dark' || e.newValue === 'light' ? e.newValue : 'system')
         }
     })
 })
@@ -47,11 +44,13 @@ const mainClass = computed(() => (showHeader.value ? 'h-[calc(100%-52px)]' : 'h-
 </script>
 <template>
     <div class="min-h-screen bg-base-200">
-        <div v-if="showHeader" class="sticky top-0 z-10">
-            <HeaderMenu />
+        <a v-if="showHeader" href="#main" class="skip-link">{{ $t('nav.skip') }}</a>
+
+        <div v-if="showHeader" class="sticky top-0 z-30">
+            <AppHeader />
         </div>
 
-        <main :class="mainClass">
+        <main id="main" :class="mainClass">
             <RouterView />
         </main>
 

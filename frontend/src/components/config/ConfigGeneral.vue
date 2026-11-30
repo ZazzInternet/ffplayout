@@ -118,7 +118,7 @@ async function onSubmitPlayout() {
 </script>
 <template>
     <div class="max-w-300 xs:pe-8">
-        <h2 class="pt-3 text-3xl">{{ t('config.generalSettings') }}</h2>
+        <h1 class="page-title">{{ t('config.generalSettings') }}</h1>
         <form
             v-if="configStore.playout"
             class="mt-10 grid md:grid-cols-[180px_auto] gap-5"
@@ -284,11 +284,9 @@ async function onSubmitPlayout() {
                     </select>
                 </fieldset>
 
-                <RouterLink
-                    :to="{ name: 'graphics-logo', query: { channel: configStore.channels[configStore.i]?.id } }"
-                    class="link block my-3"
-                    >{{ t('graphicsPage.logoLink') }}</RouterLink
-                >
+                <RouterLink :to="{ name: 'graphics-logo' }" class="link block my-3">{{
+                    t('graphicsPage.logoLink')
+                }}</RouterLink>
 
                 <fieldset class="fieldset mt-2 rounded-box w-full">
                     <label class="fieldset-label text-base-content">

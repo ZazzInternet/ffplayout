@@ -5,6 +5,9 @@ import vue from '@vitejs/plugin-vue'
 import vueDevTools from 'vite-plugin-vue-devtools'
 import tailwindcss from '@tailwindcss/vite'
 
+// The development proxy targets a local backend; override it to use another one.
+const backend = process.env.FFPLAYOUT_BACKEND ?? 'http://127.0.0.1:8787'
+
 // https://vite.dev/config/
 export default defineConfig({
     build: {
@@ -33,16 +36,16 @@ export default defineConfig({
         proxy: {
             // /moq/player is a Vue route; proxy only bootstrap and media traffic.
             // Authenticated bootstrap (/api/moq/config) uses the /api proxy below.
-            '/moq/config': { target: 'http://127.0.0.1:8787', changeOrigin: true },
-            '/moq/relay': { target: 'http://127.0.0.1:8787', changeOrigin: true, ws: true },
-            '/api': { target: 'http://127.0.0.1:8787', changeOrigin: true },
-            '/auth': { target: 'http://127.0.0.1:8787', changeOrigin: true },
-            '/data': { target: 'http://127.0.0.1:8787', changeOrigin: true },
-            '/live': { target: 'http://127.0.0.1:8787', changeOrigin: true },
-            '/1/live': { target: 'http://127.0.0.1:8787', changeOrigin: true },
-            '/public': { target: 'http://127.0.0.1:8787', changeOrigin: true },
-            '/file': { target: 'http://127.0.0.1:8787', changeOrigin: true },
-            '/hls': { target: 'http://127.0.0.1:8787', changeOrigin: true },
+            '/moq/config': { target: backend, changeOrigin: true },
+            '/moq/relay': { target: backend, changeOrigin: true, ws: true },
+            '/api': { target: backend, changeOrigin: true },
+            '/auth': { target: backend, changeOrigin: true },
+            '/data': { target: backend, changeOrigin: true },
+            '/live': { target: backend, changeOrigin: true },
+            '/1/live': { target: backend, changeOrigin: true },
+            '/public': { target: backend, changeOrigin: true },
+            '/file': { target: backend, changeOrigin: true },
+            '/hls': { target: backend, changeOrigin: true },
         },
     },
 })
