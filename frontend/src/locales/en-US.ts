@@ -179,6 +179,12 @@ export default {
         wrongCode: 'Incorrect verification code!',
     },
     system: {
+        lastMinutes: 'Last {minutes} min',
+        waiting: 'Waiting for data …',
+        cpuChart: 'CPU usage over the last {minutes} minutes',
+        memoryChart: 'Memory usage over the last {minutes} minutes',
+        networkChart: 'Network traffic over the last {minutes} minutes',
+        ffplayoutUses: 'ffplayout: {size}',
         cpu: 'CPU',
         cores: 'Cores',
         load: 'Load',

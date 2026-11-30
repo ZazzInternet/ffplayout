@@ -181,6 +181,12 @@ export default {
         wrongCode: 'Falscher Verifizierungscode!',
     },
     system: {
+        lastMinutes: 'Letzte {minutes} Min.',
+        waiting: 'Warte auf Daten …',
+        cpuChart: 'CPU-Auslastung der letzten {minutes} Minuten',
+        memoryChart: 'Speicherauslastung der letzten {minutes} Minuten',
+        networkChart: 'Netzwerkverkehr der letzten {minutes} Minuten',
+        ffplayoutUses: 'ffplayout: {size}',
         cpu: 'CPU',
         cores: 'Kerne',
         load: 'Auslastung',

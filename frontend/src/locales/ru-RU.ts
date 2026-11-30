@@ -181,6 +181,12 @@ export default {
         wrongCode: 'Неверный код подтверждения!',
     },
     system: {
+        lastMinutes: 'Последние {minutes} мин.',
+        waiting: 'Ожидание данных …',
+        cpuChart: 'Загрузка ЦП за последние {minutes} мин.',
+        memoryChart: 'Использование памяти за последние {minutes} мин.',
+        networkChart: 'Сетевой трафик за последние {minutes} мин.',
+        ffplayoutUses: 'ffplayout: {size}',
         cpu: 'Процессор',
         cores: 'Ядра',
         load: 'Нагрузка',

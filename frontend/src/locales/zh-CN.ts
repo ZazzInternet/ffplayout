@@ -175,6 +175,12 @@ export default {
         wrongCode: '验证码不正确！',
     },
     system: {
+        lastMinutes: '最近 {minutes} 分钟',
+        waiting: '正在等待数据…',
+        cpuChart: '最近 {minutes} 分钟的 CPU 使用率',
+        memoryChart: '最近 {minutes} 分钟的内存使用率',
+        networkChart: '最近 {minutes} 分钟的网络流量',
+        ffplayoutUses: 'ffplayout：{size}',
         cpu: 'CPU',
         cores: '核心数',
         load: '负载',

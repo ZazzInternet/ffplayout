@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
 
-import SystemStats from '@/components/SystemStats.vue'
+import ServerOverview from '@/components/system/ServerOverview.vue'
 
 import { useConfig } from '@/stores/config'
 
@@ -13,8 +13,6 @@ const configStore = useConfig()
         <h1 class="page-title">{{ t('settings.status') }}</h1>
         <p class="page-lead">{{ t('settings.statusHelp') }}</p>
 
-        <div class="mt-6">
-            <SystemStats v-if="configStore.channels.length > 0" />
-        </div>
+        <ServerOverview v-if="configStore.channels.length > 0" class="mt-6" detailed />
     </div>
 </template>
