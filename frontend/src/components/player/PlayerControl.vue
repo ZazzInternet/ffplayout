@@ -14,11 +14,13 @@ import { useEventSource, useElementSize } from '@vueuse/core'
 import { authFetch } from '@/composables/authFetch'
 import { resolvePreviewUrl } from '@/composables/previewUrl'
 import { stringFormatter } from '@/composables/helper'
+import { INGEST_EXTENSIONS } from '@/composables/ingest'
 import { useLivePlaylistSchedule } from '@/composables/useLivePlaylistSchedule'
 import { playoutDisplay } from '@/composables/livePlaylistSchedule'
 import { useAuth } from '@/stores/auth'
 import { useIndex } from '@/stores/index'
 import { useConfig } from '@/stores/config'
+import { useIngest } from '@/stores/ingest'
 import { usePlaylist } from '@/stores/playlist'
 
 import 'dayjs/locale/de'
@@ -41,6 +43,7 @@ const authStore = useAuth()
 const configStore = useConfig()
 const indexStore = useIndex()
 const playlistStore = usePlaylist()
+const ingestStore = useIngest()
 const { filename, secToHMS } = stringFormatter()
 const { i } = storeToRefs(useConfig())
 
@@ -76,6 +79,35 @@ const liveInputs = computed(() => {
         .filter((input) => !input.auto_takeover)
         .map((input) => ({ ...input, name: input.name ?? '', backend: input.backend ?? '', status: input }))
 })
+// More time for the transmission on air: the playlist slot that shows a live
+// input, or a live input on air whose link has an end time.
+const extending = ref(false)
+const extendTarget = computed(() => {
+    const id =
+        playlistStore.ingestSlot?.listener_id ?? (playlistStore.ingestRuns ? playlistStore.ingestListenerId : null)
+    const input = playlistStore.ingestInputs.find((item) => item.id === id)
+
+    if (id === null || id === undefined) return undefined
+    if (!playlistStore.ingestSlot && !input?.valid_until) return undefined
+
+    return { id, waiting: Boolean(playlistStore.ingestSlot) && !playlistStore.ingestRuns }
+})
+
+async function extendLive(minutes: number) {
+    const target = extendTarget.value
+    if (!target || !controlsUnlocked.value || extending.value) return
+
+    extending.value = true
+    try {
+        await ingestStore.extend(target.id, minutes)
+        indexStore.msgAlert('success', t('ingest.extended', { minutes }), 2)
+    } catch (error) {
+        indexStore.msgAlert('error', error instanceof Error ? error.message : String(error), 4)
+    } finally {
+        extending.value = false
+    }
+}
+
 const liveSwitching = computed(() =>
     playlistStore.ingestInputs.some(
         (input) => input.selected !== (playlistStore.ingestRuns && playlistStore.ingestListenerId === input.id),
@@ -368,6 +400,7 @@ async function clock() {
 function resetStatus() {
     ingestStatusReceived.value = false
     playlistStore.ingestInputs = []
+    playlistStore.ingestSlot = null
     playlistStore.ingestRuns = false
     playlistStore.ingestListenerId = null
     playlistStore.ingestListenerName = null
@@ -665,6 +698,32 @@ function runControl(button: PlayerControlButton) {
                                     aria-hidden="true"
                                 />
                             </button>
+                            <div
+                                v-if="extendTarget"
+                                class="flex shrink-0 items-center gap-1"
+                                role="group"
+                                :aria-label="t('ingest.extend')"
+                            >
+                                <span
+                                    v-if="extendTarget.waiting"
+                                    class="badge badge-sm badge-warning"
+                                    :title="t('ingest.waitingHelp')"
+                                >
+                                    {{ t('ingest.waiting') }}
+                                </span>
+                                <span class="text-xs text-base-content/70">{{ t('ingest.extend') }}</span>
+                                <button
+                                    v-for="minutes in INGEST_EXTENSIONS"
+                                    :key="minutes"
+                                    type="button"
+                                    class="btn btn-xs btn-outline"
+                                    :disabled="!controlsUnlocked || extending"
+                                    :title="t('ingest.extendHelp', { minutes })"
+                                    @click="extendLive(minutes)"
+                                >
+                                    +{{ minutes }}
+                                </button>
+                            </div>
                             <div v-if="liveInputs.length" class="flex flex-wrap gap-2 min-w-0">
                                 <button
                                     v-for="input in liveInputs"

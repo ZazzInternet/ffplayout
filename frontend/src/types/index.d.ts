@@ -232,6 +232,10 @@ declare global {
     interface FileObject {
         name: string
         duration: number
+        /** Size in bytes. */
+        size?: number
+        /** Last modification as seconds since the Unix epoch. */
+        modified?: number | null
     }
 
     interface Folder {
@@ -293,11 +297,30 @@ declare global {
         session: string
         ready: boolean
         selected: boolean
+        valid_until?: string | null
+    }
+
+    /** The playlist slot that shows a live input right now. */
+    interface IngestSlot {
+        listener_id: number
+        remaining: number
+    }
+
+    interface IngestLink {
+        backend: string
+        identifier: string
+        options: Record<string, string>
+    }
+
+    interface IngestExtension {
+        valid_until: string | null
+        slot_remaining: number | null
     }
 
     interface PlayoutStatus {
         running?: boolean
         ingest_inputs?: LiveInputStatus[]
+        ingest_slot?: IngestSlot | null
         media: PlaylistItem
         index: number
         audio?: AudioLevel

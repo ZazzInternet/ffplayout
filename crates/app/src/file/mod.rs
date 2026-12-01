@@ -51,6 +51,12 @@ pub struct MoveObject {
 pub struct VideoFile {
     name: String,
     duration: f64,
+    /// Size in bytes.
+    #[serde(default)]
+    size: u64,
+    /// Last modification as seconds since the Unix epoch.
+    #[serde(default)]
+    modified: Option<u64>,
 }
 
 pub async fn init_storage(

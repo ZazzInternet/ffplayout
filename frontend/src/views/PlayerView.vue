@@ -46,7 +46,9 @@ import { browseChannelPaths } from '@/composables/fileBrowser'
 import { stringFormatter, playlistOperations } from '@/composables/helper'
 import { createFilePreviewUrl, storagePreviewPath } from '@/composables/fileAccess'
 import { randomId } from '@/composables/randomId'
+import { ingestDuration, ingestLabel, ingestPlaylistItem, ingestState, isIngestSource } from '@/composables/ingest'
 import { DEFAULT_WEB_DURATION, isWebSource, webPlaylistItem } from '@/composables/webPages'
+import { useIngest } from '@/stores/ingest'
 import { useWebPages } from '@/stores/webPages'
 import { useAuth } from '@/stores/auth'
 import { useIndex } from '@/stores/index'
@@ -86,6 +88,40 @@ const webPageStore = useWebPages()
 const webPages = computed(() => webPageStore.pages)
 const webPageId = ref(0)
 const webDuration = ref(DEFAULT_WEB_DURATION)
+
+// Narrow screens have no media list to drag from; live inputs are added
+// through a dialog there, like web pages.
+const showIngestModal = ref(false)
+const ingestStore = useIngest()
+const ingestInputs = computed(() => ingestStore.inputs.filter((input) => ingestState(input) !== 'expired'))
+const ingestInputId = ref(0)
+const ingestSlotDuration = ref(0)
+
+function openIngestModal() {
+    if (!ingestInputs.value.some((input) => input.id === ingestInputId.value)) {
+        ingestInputId.value = ingestInputs.value[0]?.id ?? 0
+    }
+
+    selectIngestInput()
+    showIngestModal.value = true
+}
+
+function selectIngestInput() {
+    const input = ingestInputs.value.find((item) => item.id === ingestInputId.value)
+
+    if (input) ingestSlotDuration.value = ingestDuration(input)
+}
+
+function addIngestInput(add: boolean) {
+    showIngestModal.value = false
+
+    const input = ingestInputs.value.find((item) => item.id === ingestInputId.value)
+
+    if (!add || !input || ingestSlotDuration.value <= 0) return
+
+    playlistStore.playlist.push(ingestPlaylistItem(input, ingestSlotDuration.value, randomId()))
+    processPlaylist(listDate.value, playlistStore.playlist, false)
+}
 
 const previewName = ref('')
 const previewUrl = ref('')
@@ -286,6 +322,12 @@ async function setPreviewData(path: string) {
     // A web page only exists as a picture while its browser runs on air.
     if (isWebSource(path)) {
         indexStore.msgAlert('warning', t('web.noPreview'), 3)
+        return
+    }
+
+    // A live input only has a picture while its publisher sends one.
+    if (isIngestSource(path)) {
+        indexStore.msgAlert('warning', t('ingest.noPreview'), 3)
         return
     }
 
@@ -608,6 +650,14 @@ async function deletePlaylist(del: boolean) {
             </button>
             <button
                 class="btn btn-sm btn-primary join-item"
+                :title="t('ingest.addToPlaylist')"
+                :aria-label="t('ingest.addToPlaylist')"
+                @click="openIngestModal"
+            >
+                <i class="bi-broadcast" />
+            </button>
+            <button
+                class="btn btn-sm btn-primary join-item"
                 :title="t('player.import')"
                 @click="showImportModal = true"
             >
@@ -818,6 +868,36 @@ async function deletePlaylist(del: boolean) {
                     <fieldset class="fieldset">
                         <legend class="fieldset-legend">{{ t('player.duration') }}</legend>
                         <TimePicker v-model="webDuration" />
+                    </fieldset>
+                </template>
+            </div>
+        </GenericModal>
+
+        <GenericModal
+            :show="showIngestModal"
+            :title="t('ingest.addToPlaylist')"
+            :modal-action="addIngestInput"
+            :confirm-disabled="!ingestInputId || ingestSlotDuration <= 0"
+        >
+            <div class="w-full md:w-96">
+                <p v-if="ingestInputs.length === 0" class="text-sm text-base-content/70">{{ t('ingest.none') }}</p>
+                <template v-else>
+                    <fieldset class="fieldset">
+                        <legend class="fieldset-legend">{{ t('ingest.one') }}</legend>
+                        <select
+                            v-model.number="ingestInputId"
+                            class="select select-sm w-full"
+                            @change="selectIngestInput"
+                        >
+                            <option v-for="input in ingestInputs" :key="input.id" :value="input.id">
+                                {{ ingestLabel(input) }}
+                            </option>
+                        </select>
+                    </fieldset>
+                    <fieldset class="fieldset">
+                        <legend class="fieldset-legend">{{ t('player.duration') }}</legend>
+                        <TimePicker v-model="ingestSlotDuration" />
+                        <span class="label text-wrap">{{ t('ingest.slotHelp') }}</span>
                     </fieldset>
                 </template>
             </div>

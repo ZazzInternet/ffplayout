@@ -48,6 +48,7 @@ export const usePlaylist = defineStore('playlist', {
         liveScheduledClip: undefined as ScheduledPlaylistPosition | undefined,
         ingestRuns: false,
         ingestInputs: [] as LiveInputStatus[],
+        ingestSlot: null as IngestSlot | null,
         ingestListenerId: null as number | null,
         ingestListenerName: null as string | null,
         ingestListenerBackend: null as string | null,
@@ -145,6 +146,7 @@ export const usePlaylist = defineStore('playlist', {
             this.elapsedSec = item.elapsed
             this.ingestRuns = item.ingest
             this.ingestInputs = item.ingest_inputs ?? []
+            this.ingestSlot = item.ingest_slot ?? null
             this.ingestListenerId = item.ingest ? (item.ingest_listener_id ?? null) : null
             this.ingestListenerName = item.ingest ? (item.ingest_listener_name ?? null) : null
             this.ingestListenerBackend = item.ingest ? (item.ingest_listener_backend ?? null) : null

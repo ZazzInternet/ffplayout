@@ -8,7 +8,16 @@ export type General = { stop_threshold: number, };
 
 export type Ingest = { listeners: Array<LiveInput>, };
 
-export type LiveInput = { auto_takeover: boolean, idle_timeout_ms: number, id: number, priority: number, enabled: boolean, name: string, backend: string, identifier: string, options: { [key in string]: string }, demuxer_options: { [key in string]: string }, };
+export type LiveInput = { auto_takeover: boolean, idle_timeout_ms: number, id: number, priority: number, enabled: boolean, name: string, backend: string, identifier: string, options: { [key in string]: string }, demuxer_options: { [key in string]: string }, 
+/**
+ * The listener opens at this time; `None` opens it right away.
+ */
+valid_from: string | null, 
+/**
+ * The listener closes at this time, which also ends a running
+ * transmission; `None` keeps it open.
+ */
+valid_until: string | null, };
 
 export type Logging = { ffmpeg_level: string, ingest_level: string, detect_silence: boolean, ignore_lines: Array<string>, };
 
