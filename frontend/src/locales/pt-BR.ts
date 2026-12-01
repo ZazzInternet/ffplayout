@@ -937,6 +937,11 @@ export default {
         slotHelp: 'Por quanto tempo a ingestão fica no ar. É possível estender enquanto ela está em execução.',
         movedHelp: 'As ingestões agora ficam junto das outras mídias, onde cada uma tem o seu link e a sua validade.',
         openMedia: 'Abrir ingestões',
+        onAirBadge: 'AO VIVO',
+        overridingPlaylist: 'sobrepondo a playlist',
+        inPlaylistSlot: 'item da playlist',
+        missing: 'Esta ingestão não existe mais, então o item mostra o filler. Adicione a ingestão à playlist de novo.',
+        notFound: 'Ingestão não encontrada',
         state: {
             open: 'Aberta',
             scheduled: 'Agendada',

@@ -88,9 +88,12 @@ const extendTarget = computed(() => {
     const input = playlistStore.ingestInputs.find((item) => item.id === id)
 
     if (id === null || id === undefined) return undefined
+
+    // The playlist names a live input that was deleted: nothing to wait for or extend.
+    if (!ingestStore.inputs.some((item) => item.id === id)) return { id, missing: true, waiting: false }
     if (!playlistStore.ingestSlot && !input?.valid_until) return undefined
 
-    return { id, waiting: Boolean(playlistStore.ingestSlot) && !playlistStore.ingestRuns }
+    return { id, missing: false, waiting: Boolean(playlistStore.ingestSlot) && !playlistStore.ingestRuns }
 })
 
 async function extendLive(minutes: number) {
@@ -168,6 +171,19 @@ const activeIngestLabel = computed(() => {
 
     return `${t('control.ingest')}: ${details}`
 })
+
+const liveSourceName = computed(() => {
+    const id = playlistStore.ingestListenerId
+    const name = playlistStore.ingestListenerName?.trim()
+
+    if (name) return name
+
+    return id === null ? t('ingest.one') : `${playlistStore.ingestListenerBackend?.toUpperCase() ?? ''} #${id}`.trim()
+})
+// On air for its own playlist entry, or in place of the playlist.
+const liveFromPlaylist = computed(
+    () => playlistStore.ingestSlot !== null && playlistStore.ingestSlot.listener_id === playlistStore.ingestListenerId,
+)
 
 type PlayerControlButton = {
     label: string
@@ -485,7 +501,24 @@ function runControl(button: PlayerControlButton) {
             class="grid grid-cols-[80px_auto] md:grid-cols-[auto_80px_360px] lg:grid-cols-[auto_80px_510px] xl:grid-cols-[512px_auto_80px_450px]"
         >
             <div class="order-1 col-span-2 md:col-span-1 p-1">
-                <div class="bg-base-100 w-full h-full rounded-sm shadow-sm flex items-center p-2">
+                <div
+                    class="relative bg-base-100 w-full h-full rounded-sm shadow-sm flex items-center p-2 transition-shadow"
+                    :class="playlistStore.ingestRuns && 'ring-2 ring-error'"
+                >
+                    <div
+                        v-if="playlistStore.ingestRuns"
+                        class="pointer-events-none absolute left-4 top-4 z-10 flex max-w-[calc(100%-2rem)] flex-col items-start gap-1"
+                        role="status"
+                    >
+                        <span class="badge badge-error gap-1.5 font-bold text-white shadow">
+                            <span class="size-2 shrink-0 animate-pulse rounded-full bg-white" aria-hidden="true" />
+                            {{ t('ingest.onAirBadge') }}
+                        </span>
+                        <span class="max-w-full truncate rounded bg-black/70 px-2 py-0.5 text-xs text-white">
+                            {{ liveSourceName }} ·
+                            {{ t(liveFromPlaylist ? 'ingest.inPlaylistSlot' : 'ingest.overridingPlaylist') }}
+                        </span>
+                    </div>
                     <div class="w-full aspect-video">
                         <MoqPlayer
                             v-if="useMoqPreview"
@@ -535,10 +568,14 @@ function runControl(button: PlayerControlButton) {
                         <div class="w-full h-full flex flex-col content-center">
                             <div
                                 v-if="playlistStore.ingestRuns"
-                                class="flex-1 font-bold truncate content-center leading-5"
+                                class="flex flex-1 items-center gap-2 font-bold content-center leading-5 min-w-0"
                                 :title="activeIngestLabel"
                             >
-                                {{ activeIngestLabel }}
+                                <span
+                                    class="size-2.5 shrink-0 animate-pulse rounded-full bg-error"
+                                    aria-hidden="true"
+                                />
+                                <span class="truncate">{{ activeIngestLabel }}</span>
                             </div>
                             <div
                                 v-else
@@ -705,24 +742,36 @@ function runControl(button: PlayerControlButton) {
                                 :aria-label="t('ingest.extend')"
                             >
                                 <span
-                                    v-if="extendTarget.waiting"
+                                    v-if="extendTarget.missing"
+                                    class="badge badge-sm badge-error"
+                                    :title="t('ingest.missing')"
+                                >
+                                    <i class="bi-exclamation-triangle-fill" aria-hidden="true" />
+                                    {{ t('ingest.notFound') }}
+                                </span>
+                                <span
+                                    v-else-if="extendTarget.waiting"
                                     class="badge badge-sm badge-warning"
                                     :title="t('ingest.waitingHelp')"
                                 >
                                     {{ t('ingest.waiting') }}
                                 </span>
-                                <span class="text-xs text-base-content/70">{{ t('ingest.extend') }}</span>
-                                <button
-                                    v-for="minutes in INGEST_EXTENSIONS"
-                                    :key="minutes"
-                                    type="button"
-                                    class="btn btn-xs btn-outline"
-                                    :disabled="!controlsUnlocked || extending"
-                                    :title="t('ingest.extendHelp', { minutes })"
-                                    @click="extendLive(minutes)"
-                                >
-                                    +{{ minutes }}
-                                </button>
+                                <span v-if="!extendTarget.missing" class="text-xs text-base-content/70">
+                                    {{ t('ingest.extend') }}
+                                </span>
+                                <template v-if="!extendTarget.missing">
+                                    <button
+                                        v-for="minutes in INGEST_EXTENSIONS"
+                                        :key="minutes"
+                                        type="button"
+                                        class="btn btn-xs btn-outline"
+                                        :disabled="!controlsUnlocked || extending"
+                                        :title="t('ingest.extendHelp', { minutes })"
+                                        @click="extendLive(minutes)"
+                                    >
+                                        +{{ minutes }}
+                                    </button>
+                                </template>
                             </div>
                             <div v-if="liveInputs.length" class="flex flex-wrap gap-2 min-w-0">
                                 <button

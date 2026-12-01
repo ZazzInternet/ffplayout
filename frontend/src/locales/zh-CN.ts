@@ -899,6 +899,11 @@ export default {
         slotHelp: '直播输入播出多长时间。播出期间可以延长。',
         movedHelp: '直播输入现在与其他媒体放在一起管理，每个输入都有自己的链接和有效期。',
         openMedia: '打开直播输入',
+        onAirBadge: '直播中',
+        overridingPlaylist: '替代播放列表',
+        inPlaylistSlot: '播放列表条目',
+        missing: '该直播输入已不存在，因此该条目显示垫片。请重新将直播输入添加到播放列表。',
+        notFound: '未找到直播输入',
         state: {
             open: '开放',
             scheduled: '已排期',
