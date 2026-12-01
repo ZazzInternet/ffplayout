@@ -939,6 +939,12 @@ export default {
         movedHelp:
             'Live-Eingänge werden jetzt bei den anderen Medien verwaltet, wo jeder seinen eigenen Link und seine Gültigkeit hat.',
         openMedia: 'Live-Eingänge öffnen',
+        onAirBadge: 'LIVE',
+        overridingPlaylist: 'anstelle der Playlist',
+        inPlaylistSlot: 'Playlist-Eintrag',
+        missing:
+            'Diesen Live-Eingang gibt es nicht mehr, daher zeigt der Eintrag den Filler. Füge den Live-Eingang erneut zur Playlist hinzu.',
+        notFound: 'Live-Eingang nicht gefunden',
         state: {
             open: 'Offen',
             scheduled: 'Geplant',

@@ -106,6 +106,20 @@ Extending a live input also lengthens the playlist slot that shows it at that
 moment. The playlist then continues with the entry scheduled for the time the
 extended slot ends.
 
+A playlist entry names its live input by id. A live input that is deleted and
+created again gets a new id, so entries that named the old one only show the
+filler: the playlist marks them with a warning, the player shows **Live input
+not found** while such an entry runs, and the log says so. Add the live input
+to the playlist again. The log also tells when an entry waits for its publisher,
+when its live input is disabled or outside its validity, and when the entry puts
+it on air.
+
+While a live input is on air, the preview in the player has a red frame and a
+**LIVE** badge with the name of the input. The badge also tells whether the input
+plays for its playlist entry or in place of the playlist. A live input that takes
+over by itself and stays on air past the end of its entry plays in place of the
+playlist from then on.
+
 #### Manual live takeover
 
 In the editor of a live input, **Going on air** selects between the playlist and an automatic takeover. A live input set to **In the playlist** stays on standby outside its playlist entries until it is selected manually. Saving this policy does not require a channel restart and does not interrupt a source already on air. Listener policies are stored per row in `config_live_input.auto_takeover`. Listener IDs remain stable across configuration updates.

@@ -928,6 +928,12 @@ export default {
         slotHelp: 'How long the live input stays on air. It can be extended while it runs.',
         movedHelp: 'Live inputs are now managed with the other media, where each one gets its own link and validity.',
         openMedia: 'Open live inputs',
+        onAirBadge: 'LIVE',
+        overridingPlaylist: 'in place of the playlist',
+        inPlaylistSlot: 'playlist item',
+        missing:
+            'This live input no longer exists, so the item shows the filler. Add the live input to the playlist again.',
+        notFound: 'Live input not found',
         state: {
             open: 'Open',
             scheduled: 'Scheduled',

@@ -25,9 +25,10 @@ dayjs.extend(utc)
 import { stringFormatter, playlistOperations } from '@/composables/helper'
 import { scheduledRowIndex } from '@/composables/livePlaylistSchedule'
 import { randomId } from '@/composables/randomId'
-import { ingestDuration, ingestPlaylistItem, isIngestSource } from '@/composables/ingest'
+import { ingestDuration, ingestId, ingestPlaylistItem, isIngestSource } from '@/composables/ingest'
 import { DEFAULT_WEB_DURATION, isWebSource, webPlaylistItem } from '@/composables/webPages'
 import { useConfig } from '@/stores/config'
+import { useIngest } from '@/stores/ingest'
 import { useMedia } from '@/stores/media'
 import { usePlaylist } from '@/stores/playlist'
 import type { LiveInput } from '@/types/playout_config'
@@ -78,6 +79,17 @@ watch(
 )
 
 const dragGroup = ref({ name: 'dragGroup', pull: true, put: true })
+const ingestStore = useIngest()
+
+/**
+ * A playlist entry names its live input by id. A live input that was deleted
+ * and created again has a new id, and the entry would only show the filler.
+ */
+function ingestMissing(source: string) {
+    const id = ingestId(source)
+
+    return id === undefined || !ingestStore.inputs.some((input) => input.id === id)
+}
 
 // An infinite playlist has no start times, so its rows have no first column.
 // The name always gets the width the fixed columns leave over.
@@ -356,6 +368,12 @@ function deletePlaylistItem(index: number) {
                                 class="bi-globe2 shrink-0"
                                 :title="t('web.page')"
                                 :aria-label="t('web.page')"
+                            />
+                            <i
+                                v-else-if="isIngestSource(item.source) && ingestMissing(item.source)"
+                                class="bi-exclamation-triangle-fill shrink-0 text-warning"
+                                :title="t('ingest.missing')"
+                                :aria-label="t('ingest.missing')"
                             />
                             <i
                                 v-else-if="isIngestSource(item.source)"

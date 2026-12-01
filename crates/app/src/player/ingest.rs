@@ -106,7 +106,9 @@ impl IngestSlot {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 
-    /// Listener and remaining seconds of the running slot.
+    /// Listener and remaining seconds of the running slot. A slot whose time
+    /// is up is over, even while a live input that takes over by itself
+    /// stays on air past it and holds the playlist.
     pub fn status(&self) -> Option<(i32, f64)> {
         self.0
             .lock()
@@ -117,6 +119,7 @@ impl IngestSlot {
 
                 (slot.listener_id, remaining.as_secs_f64())
             })
+            .filter(|(_, remaining)| *remaining > 0.0)
     }
 
     fn remaining(&self) -> f64 {
@@ -128,7 +131,7 @@ impl IngestSlot {
         let mut slot = self.0.lock().unwrap_or_else(PoisonError::into_inner);
 
         match slot.as_mut() {
-            Some(slot) if slot.listener_id == listener_id => {
+            Some(slot) if slot.listener_id == listener_id && slot.ends_at > Instant::now() => {
                 slot.ends_at = slot.ends_at.max(Instant::now()) + extension;
 
                 true
@@ -222,6 +225,7 @@ pub(crate) async fn play_ingest_slot(
     let started = Instant::now();
 
     manager.ingest_slot.begin(listener_id, scheduled);
+    report_slot_input(manager, config, listener_id);
 
     let _slot = SlotGuard(manager.ingest_slot.clone());
     let _director = direct_slot(manager.clone(), listener_id);
@@ -262,6 +266,44 @@ pub(crate) async fn play_ingest_slot(
     Ok(ClipResult::Played)
 }
 
+/// Says in the log why a playlist entry cannot put its live input on air, so
+/// that an entry that only shows the filler can be told apart from one that
+/// waits for its publisher.
+fn report_slot_input(manager: &ChannelManager, config: &PlayoutConfig, listener_id: i32) {
+    let id = manager.id;
+    let Some(input) = config
+        .ingest
+        .listeners
+        .iter()
+        .find(|input| input.id == listener_id)
+    else {
+        warn!(channel = id;
+            "Live input #{listener_id} of this playlist entry does not exist; the filler plays instead. Was it deleted and created again? Add the live input to the playlist anew"
+        );
+
+        return;
+    };
+    let name = if input.name.trim().is_empty() {
+        format!("#{listener_id}")
+    } else {
+        format!("#{listener_id} ({})", input.name.trim())
+    };
+
+    if !input.enabled {
+        warn!(channel = id; "Live input {name} is disabled; the filler plays instead");
+    } else if !input.accepts_at(validity_now()) {
+        warn!(channel = id;
+            "Live input {name} is outside its validity window; the filler plays until it opens"
+        );
+    } else if input.auto_takeover {
+        info!(channel = id;
+            "Live input {name} goes on air as soon as it connects; this playlist entry only reserves its time"
+        );
+    } else {
+        info!(channel = id; "Waiting for live input {name}; the filler plays until it sends a picture");
+    }
+}
+
 /// Puts the listener of a slot on air once it has a picture and takes it off
 /// when the slot ends. Listeners that take over on their own need neither.
 fn direct_slot(manager: ChannelManager, listener_id: i32) -> DropGuard {
@@ -273,6 +315,8 @@ fn direct_slot(manager: ChannelManager, listener_id: i32) -> DropGuard {
         // A session an operator took off air stays off; only a new
         // connection of the publisher is taken again.
         let mut taken_session: Option<String> = None;
+        // A failure is reported once per connection, not on every check.
+        let mut failed_session: Option<String> = None;
 
         ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
@@ -296,10 +340,21 @@ fn direct_slot(manager: ChannelManager, listener_id: i32) -> DropGuard {
                     && taken_session.as_deref() != Some(status.session.as_str())
                 {
                     match ingest.select(listener_id, &status.session, true) {
-                        Ok(()) => taken_session = Some(status.session),
-                        Err(error) => {
-                            debug!(channel = manager.id; "Live listener #{listener_id} not taken: {error}");
+                        Ok(()) => {
+                            info!(channel = manager.id;
+                                "Live input #{listener_id} goes on air for its playlist entry"
+                            );
+                            taken_session = Some(status.session);
                         }
+                        Err(error)
+                            if failed_session.as_deref() != Some(status.session.as_str()) =>
+                        {
+                            warn!(channel = manager.id;
+                                "Live input #{listener_id} could not go on air for its playlist entry: {error}"
+                            );
+                            failed_session = Some(status.session);
+                        }
+                        Err(_) => {}
                     }
                 }
             }
@@ -475,5 +530,12 @@ mod tests {
         slot.clear();
 
         assert_eq!(slot.remaining(), 0.0);
+
+        // A slot whose time is up is over, although its play loop may still
+        // be held by a live input that took over by itself.
+        slot.begin(5, 0.0);
+
+        assert!(slot.status().is_none());
+        assert!(!slot.extend(5, Duration::from_secs(60)));
     }
 }
