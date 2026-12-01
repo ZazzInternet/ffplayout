@@ -25,10 +25,12 @@ dayjs.extend(utc)
 import { stringFormatter, playlistOperations } from '@/composables/helper'
 import { scheduledRowIndex } from '@/composables/livePlaylistSchedule'
 import { randomId } from '@/composables/randomId'
+import { ingestDuration, ingestPlaylistItem, isIngestSource } from '@/composables/ingest'
 import { DEFAULT_WEB_DURATION, isWebSource, webPlaylistItem } from '@/composables/webPages'
 import { useConfig } from '@/stores/config'
 import { useMedia } from '@/stores/media'
 import { usePlaylist } from '@/stores/playlist'
+import type { LiveInput } from '@/types/playout_config'
 
 const { t } = useI18n()
 const { width } = useWindowSize({ initialWidth: 800 })
@@ -76,6 +78,14 @@ watch(
 )
 
 const dragGroup = ref({ name: 'dragGroup', pull: true, put: true })
+
+// An infinite playlist has no start times, so its rows have no first column.
+// The name always gets the width the fixed columns leave over.
+const rowGrid = computed(() =>
+    configStore.playout.playlist.infinit
+        ? 'grid-cols-[minmax(0,1fr)_85px_85px] 2md:grid-cols-[minmax(0,1fr)_85px_85px_85px_85px_85px_85px_85px] ps-3'
+        : 'grid-cols-[85px_minmax(0,1fr)_85px_85px] 2md:grid-cols-[85px_minmax(0,1fr)_85px_85px_85px_85px_85px_85px_85px]',
+)
 
 defineProps({
     editItem: {
@@ -150,8 +160,11 @@ function dropItem(event: any) {
 
     const fromList = event.event.from.id
 
-    if (fromList === 'webPageList') {
-        const item = webPlaylistItem(event.item as WebPage, DEFAULT_WEB_DURATION, randomId())
+    if (fromList === 'webPageList' || fromList === 'ingestList') {
+        const item =
+            fromList === 'ingestList'
+                ? ingestPlaylistItem(event.item as LiveInput, ingestDuration(event.item as LiveInput), randomId())
+                : webPlaylistItem(event.item as WebPage, DEFAULT_WEB_DURATION, randomId())
 
         playlistStore.playlist[nIndex] = item
 
@@ -233,7 +246,7 @@ function deletePlaylistItem(index: number) {
 }
 
 #playlist-container .media-placeholder {
-    grid-template-columns: 85px auto 85px 85px;
+    grid-template-columns: 85px minmax(0, 1fr) 85px 85px;
 }
 
 @media (max-width: 875px) {
@@ -244,7 +257,7 @@ function deletePlaylistItem(index: number) {
 
 @media (min-width: 876px) {
     #playlist-container .media-placeholder {
-        grid-template-columns: 85px auto 85px 85px 85px 85px 85px 85px 85px;
+        grid-template-columns: 85px minmax(0, 1fr) 85px 85px 85px 85px 85px 85px 85px;
     }
 
     #playlist-container .media-placeholder div {
@@ -259,7 +272,8 @@ function deletePlaylistItem(index: number) {
         </div>
 
         <div
-            class="grid grid-cols-[85px_auto_85px_85px] 2md:grid-cols-[85px_auto_85px_85px_85px_85px_85px_85px_85px] bg-base-100 border-b border-base-content/30 rounded-tr-lg py-2 text-sm font-bold text-base-content/70"
+            class="grid bg-base-100 border-b border-base-content/30 rounded-tr-lg py-2 text-sm font-bold text-base-content/70"
+            :class="rowGrid"
         >
             <div v-if="!configStore.playout.playlist.infinit" class="px-3">
                 {{ t('player.start') }}
@@ -320,18 +334,21 @@ function deletePlaylistItem(index: number) {
                     <li
                         :id="item.uid"
                         :key="item.uid"
-                        class="grid grid-cols-[85px_auto_85px_85px] 2md:grid-cols-[85px_auto_85px_85px_85px_85px_85px_85px_85px] odd:bg-base-200 border-b border-base-content/20 duration-500 transition-colors py-2"
-                        :class="{
-                            'bg-lime-500/30!': index === activeRowIndex,
-                            'bg-amber-600/40!': item.overtime,
-                            'text-base-content/60': item.ad,
-                        }"
+                        class="grid odd:bg-base-200 border-b border-base-content/20 duration-500 transition-colors py-2"
+                        :class="[
+                            rowGrid,
+                            {
+                                'bg-lime-500/30!': index === activeRowIndex,
+                                'bg-amber-600/40!': item.overtime,
+                                'text-base-content/60': item.ad,
+                            },
+                        ]"
                     >
                         <div v-if="!configStore.playout.playlist.infinit" class="px-3 text-left">
                             {{ secondsToTime(item.begin) }}
                         </div>
                         <div
-                            class="flex items-center gap-1 text-left truncate"
+                            class="flex min-w-0 items-center gap-1 text-left truncate"
                             :class="{ 'handle cursor-grab': width > 768 }"
                         >
                             <i
@@ -340,7 +357,15 @@ function deletePlaylistItem(index: number) {
                                 :title="t('web.page')"
                                 :aria-label="t('web.page')"
                             />
-                            <span class="truncate">{{ item.title || filename(item.source) }}</span>
+                            <i
+                                v-else-if="isIngestSource(item.source)"
+                                class="bi-broadcast shrink-0"
+                                :title="t('ingest.one')"
+                                :aria-label="t('ingest.one')"
+                            />
+                            <span class="truncate" :title="item.title || filename(item.source)">
+                                {{ item.title || filename(item.source) }}
+                            </span>
                             <i
                                 v-if="item.audio"
                                 class="bi-music-note-beamed shrink-0"

@@ -34,9 +34,12 @@ pub mod json_validate;
 
 use crate::{
     db::models::is_web_source,
-    player::controller::{
-        ChannelManager,
-        ProcessUnit::{self, *},
+    player::{
+        controller::{
+            ChannelManager,
+            ProcessUnit::{self, *},
+        },
+        ingest::{is_ingest_source, validity_now},
     },
     utils::{
         config::{OutputMode::*, PlayoutConfig},
@@ -60,10 +63,10 @@ pub const DEFAULT_IMAGE_DURATION: f64 = 10.0;
 /// ends unexpectedly; operators can always choose a longer explicit `out`.
 pub const DEFAULT_LIVE_SOURCE_DURATION: f64 = 60.0;
 
-/// Live transports and web pages have no media timeline: they are neither
+/// Live transports, live inputs and web pages have no media timeline: they are neither
 /// probed nor seeked, and they play for exactly their playlist slot.
 pub(crate) fn is_live_source(source: &str) -> bool {
-    ff_engine::is_live_input(source) || is_web_source(source)
+    ff_engine::is_live_input(source) || is_web_source(source) || is_ingest_source(source)
 }
 
 /// Live transports have no stable source timeline. Playlist `in` is therefore
@@ -220,12 +223,14 @@ pub async fn get_data_map(manager: &ChannelManager) -> Map<String, Value> {
     data_map.insert("ingest".to_string(), json!(ingest_is_alive));
     let ingest_control = playback_control.live_ingest();
     let statuses = ingest_control.snapshot();
+    let now = validity_now();
     let inputs: Vec<_> = listeners
         .iter()
-        .filter(|input| input.enabled)
+        .filter(|input| input.accepts_at(now))
         .map(|input| {
             let status = statuses.iter().find(|status| status.id == input.id);
             json!({
+                "valid_until": input.valid_until,
                 "id": input.id,
                 "name": input.name,
                 "backend": input.backend,
@@ -237,6 +242,18 @@ pub async fn get_data_map(manager: &ChannelManager) -> Map<String, Value> {
         })
         .collect();
     data_map.insert("ingest_inputs".into(), json!(inputs));
+    data_map.insert(
+        "ingest_slot".into(),
+        json!(
+            manager
+                .ingest_slot
+                .status()
+                .map(|(listener_id, remaining)| json!({
+                    "listener_id": listener_id,
+                    "remaining": (remaining * 1000.0).round() / 1000.0,
+                }))
+        ),
+    );
     data_map.insert("ingest_listener_id".to_string(), json!(ingest_listener_id));
     data_map.insert(
         "ingest_listener_name".to_string(),
@@ -706,7 +723,7 @@ pub fn get_delta(config: &PlayoutConfig, begin: &f64) -> (f64, f64) {
 
 pub fn is_remote(path: &str) -> bool {
     static REMOTE_SOURCE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)^(https?|rtmps?|rts?p|udp|tcp|srt|rist|web)://.*")
+        Regex::new(r"(?i)^(https?|rtmps?|rts?p|udp|tcp|srt|rist|web|ingest)://.*")
             .expect("remote source pattern must be valid")
     });
 
@@ -1004,6 +1021,7 @@ mod tests {
     fn rist_sources_are_treated_as_remote_urls() {
         assert!(is_remote("rist://example.invalid:8193"));
         assert!(is_remote("web://3"));
+        assert!(is_remote("ingest://3"));
     }
 
     #[tokio::test]

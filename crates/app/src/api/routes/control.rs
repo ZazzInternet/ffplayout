@@ -16,7 +16,11 @@ use crate::{
         handles,
         models::{Role, TextPreset},
     },
-    player::{controller::ProcessingGuard, utils::get_data_map},
+    player::{
+        controller::ProcessingGuard,
+        ingest::{self, IngestExtension},
+        utils::get_data_map,
+    },
     utils::{
         control::{ControlParams, Process, ProcessCtl, control_state, send_message},
         errors::ServiceError,
@@ -65,6 +69,46 @@ pub async fn select_live_input(
         .map_err(|error| ServiceError::Conflict(error.into()))?;
 
     Ok(Json("Success"))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LiveExtensionUpdate {
+    listener_id: i32,
+    minutes: u32,
+}
+
+/// **Extend a live input**
+///
+/// Ends the validity window of the live input later, and with it the playlist
+/// slot that shows the input right now.
+///
+/// ```BASH
+/// curl -X POST http://127.0.0.1:8787/api/control/1/ingest/extend \
+/// -H 'Content-Type: application/json' -H 'Authorization: Bearer <TOKEN>' \
+/// -d '{"listener_id": 3, "minutes": 15}'
+/// ```
+pub async fn extend_live_input(
+    State(state): State<AppState>,
+    Path(id): Path<i32>,
+    user: AuthUser,
+    details: AuthDetails<Role>,
+    Json(update): Json<LiveExtensionUpdate>,
+) -> Result<Json<IngestExtension>, ServiceError> {
+    ensure_any_authority(
+        &details,
+        &[&Role::GlobalAdmin, &Role::ChannelAdmin, &Role::User],
+    )?;
+    user.ensure_channel_or_admin(id)?;
+
+    let manager = state
+        .controller
+        .read()
+        .await
+        .get(id)
+        .ok_or_else(|| ServiceError::BadRequest(format!("Channel {id} not found!")))?;
+    let extension = ingest::extend(&manager, update.listener_id, update.minutes).await?;
+
+    Ok(Json(extension))
 }
 
 pub async fn update_audio_effects(

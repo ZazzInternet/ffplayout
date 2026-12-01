@@ -1,3 +1,4 @@
+use jiff::Timestamp;
 use sqlx::{
     Executor, Row, Sqlite, SqliteConnection,
     sqlite::{SqlitePool, SqliteQueryResult},
@@ -25,12 +26,28 @@ where
     Ok(urls)
 }
 
+/// Listener addresses of all channels, whether enabled or not.
+pub async fn select_live_input_identifiers(
+    pool: &SqlitePool,
+    backend: &str,
+) -> Result<Vec<String>, ProcessError> {
+    let identifiers = sqlx::query_scalar(
+        "SELECT identifier FROM config_live_input
+         WHERE backend = $1 AND takeover_mode = 'connection'",
+    )
+    .bind(backend)
+    .fetch_all(pool)
+    .await?;
+
+    Ok(identifiers)
+}
+
 pub async fn select_live_inputs(
     pool: &SqlitePool,
     config_id: i32,
 ) -> Result<Vec<LiveInput>, ProcessError> {
     let records = sqlx::query_as::<_, LiveInputRecord>(
-        "SELECT id, priority, enabled, name, backend, identifier, options, demuxer_options, idle_timeout_ms, auto_takeover FROM config_live_input
+        "SELECT id, priority, enabled, name, backend, identifier, options, demuxer_options, idle_timeout_ms, auto_takeover, valid_from, valid_until FROM config_live_input
          WHERE config_id = $1 AND backend IN ('rtmp', 'srt') AND takeover_mode = 'connection'
          ORDER BY priority DESC, id",
     )
@@ -52,9 +69,19 @@ pub async fn select_live_inputs(
                 identifier: record.identifier,
                 options: serde_json::from_str(&record.options)?,
                 demuxer_options: serde_json::from_str(&record.demuxer_options)?,
+                valid_from: parse_live_input_time(record.valid_from.as_deref())?,
+                valid_until: parse_live_input_time(record.valid_until.as_deref())?,
             })
         })
         .collect()
+}
+
+fn parse_live_input_time(time: Option<&str>) -> Result<Option<Timestamp>, ProcessError> {
+    time.map(|time| {
+        time.parse()
+            .map_err(|error| ProcessError::Custom(format!("invalid live input time: {error}")))
+    })
+    .transpose()
 }
 
 pub async fn select_configuration(
@@ -317,7 +344,8 @@ pub async fn update_configuration_on(
             let listener_id = if listener.id > 0 {
                 let result = sqlx::query(
                     "UPDATE config_live_input SET priority = $3, enabled = $4, name = $5,
-                     backend = $6, identifier = $7, options = $8, demuxer_options = $9, idle_timeout_ms = $10, auto_takeover = $11
+                     backend = $6, identifier = $7, options = $8, demuxer_options = $9, idle_timeout_ms = $10, auto_takeover = $11,
+                     valid_from = $12, valid_until = $13
                      WHERE id = $1 AND config_id = $2
                      AND backend IN ('rtmp', 'srt') AND takeover_mode = 'connection'",
                 )
@@ -332,6 +360,8 @@ pub async fn update_configuration_on(
                 .bind(serde_json::to_string(&listener.demuxer_options)?)
                 .bind(i64::from(listener.idle_timeout_ms))
                 .bind(listener.auto_takeover)
+                .bind(listener.valid_from.map(|time| time.to_string()))
+                .bind(listener.valid_until.map(|time| time.to_string()))
                 .execute(&mut *connection)
                 .await?;
 
@@ -342,8 +372,8 @@ pub async fn update_configuration_on(
             } else {
                 sqlx::query_scalar(
                     "INSERT INTO config_live_input
-                     (config_id, priority, enabled, name, backend, identifier, options, demuxer_options, idle_timeout_ms, auto_takeover, takeover_mode)
-                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'connection') RETURNING id",
+                     (config_id, priority, enabled, name, backend, identifier, options, demuxer_options, idle_timeout_ms, auto_takeover, valid_from, valid_until, takeover_mode)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'connection') RETURNING id",
                 )
                 .bind(id)
                 .bind(listener.priority)
@@ -355,6 +385,8 @@ pub async fn update_configuration_on(
                 .bind(serde_json::to_string(&listener.demuxer_options)?)
                 .bind(i64::from(listener.idle_timeout_ms))
                 .bind(listener.auto_takeover)
+                .bind(listener.valid_from.map(|time| time.to_string()))
+                .bind(listener.valid_until.map(|time| time.to_string()))
                 .fetch_one(&mut *connection)
                 .await?
             };
@@ -468,6 +500,23 @@ pub async fn update_configuration_volume(
             .execute(pool)
             .await?,
     )
+}
+
+/// Move the end of a live input's validity window.
+pub async fn update_live_input_valid_until(
+    pool: &SqlitePool,
+    config_id: i32,
+    listener_id: i32,
+    valid_until: Timestamp,
+) -> Result<SqliteQueryResult, ProcessError> {
+    Ok(sqlx::query(
+        "UPDATE config_live_input SET valid_until = $3 WHERE id = $1 AND config_id = $2",
+    )
+    .bind(listener_id)
+    .bind(config_id)
+    .bind(valid_until.to_string())
+    .execute(pool)
+    .await?)
 }
 
 #[cfg(test)]

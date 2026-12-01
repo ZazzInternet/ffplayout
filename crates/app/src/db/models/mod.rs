@@ -756,6 +756,8 @@ pub struct LiveInputRecord {
     pub identifier: String,
     pub options: String,
     pub demuxer_options: String,
+    pub valid_from: Option<String>,
+    pub valid_until: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

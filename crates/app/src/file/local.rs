@@ -1,6 +1,7 @@
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, atomic::AtomicBool},
+    time::UNIX_EPOCH,
 };
 
 #[cfg(target_family = "unix")]
@@ -136,9 +137,17 @@ impl LocalStorage {
                 Ok(probe) => {
                     let duration = probe.format.duration.unwrap_or_default();
 
+                    let metadata = fs::metadata(&file).await.ok();
+                    let modified = metadata
+                        .as_ref()
+                        .and_then(|metadata| metadata.modified().ok())
+                        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+                        .map(|age| age.as_secs());
                     let video = VideoFile {
                         name: file.file_name().unwrap().to_string_lossy().to_string(),
                         duration,
+                        size: metadata.map_or(0, |metadata| metadata.len()),
+                        modified,
                     };
                     media_files.push(video);
                 }

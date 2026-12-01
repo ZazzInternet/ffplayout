@@ -216,6 +216,11 @@ fn requires_playout_restart(current: &PlayoutConfig, updated: &PlayoutConfig) ->
     current != updated
 }
 
+/// Stored live inputs of a channel, including links that have expired.
+const MAX_LIVE_LISTENERS: usize = 64;
+/// Every enabled live input holds a port and a listener thread.
+const MAX_ENABLED_LIVE_LISTENERS: usize = 16;
+
 fn running_listener_port_in_use(
     configs: &[(i32, Arc<PlayoutConfig>)],
     channel_id: i32,
@@ -478,11 +483,18 @@ pub async fn update_playout_config(
     {
         let listeners = &data.ingest.listeners;
 
-        if listeners.len() > 8 {
-            return Err(ServiceError::BadRequest(
-                "at most eight live listeners are supported".to_string(),
-            ));
+        if listeners.len() > MAX_LIVE_LISTENERS {
+            return Err(ServiceError::BadRequest(format!(
+                "at most {MAX_LIVE_LISTENERS} live listeners are supported"
+            )));
         }
+
+        if listeners.iter().filter(|input| input.enabled).count() > MAX_ENABLED_LIVE_LISTENERS {
+            return Err(ServiceError::BadRequest(format!(
+                "at most {MAX_ENABLED_LIVE_LISTENERS} live listeners can be enabled"
+            )));
+        }
+
         let mut ids = HashSet::new();
         let known_ids: HashSet<i32> = config
             .ingest
@@ -513,6 +525,10 @@ pub async fn update_playout_config(
                     "duplicate or invalid live listener ID".to_string(),
                 ));
             }
+            listener
+                .validate_window()
+                .map_err(ServiceError::BadRequest)?;
+
             if listener.name.chars().count() > 128 || listener.identifier.len() > 2048 {
                 return Err(ServiceError::BadRequest(
                     "live listener name or URL is too long".to_string(),

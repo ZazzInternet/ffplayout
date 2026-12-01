@@ -33,6 +33,7 @@ use crate::{
             GraphicsPreparer,
             manual::{self, ManualState},
         },
+        ingest::{IngestSlot, validity_now},
         output::{logo_config, player},
         utils::Media,
         web::WebSources,
@@ -165,6 +166,7 @@ pub struct ChannelManager {
     pub(crate) manual_jobs: Arc<tokio::sync::Semaphore>,
     pub playback_control: Arc<Mutex<PlaybackControl>>,
     pub(crate) web: WebSources,
+    pub(crate) ingest_slot: IngestSlot,
     pub shutdown: CancellationToken,
     pub system: SystemStat,
 }
@@ -286,6 +288,7 @@ impl ChannelManager {
             manual_jobs: Arc::new(tokio::sync::Semaphore::new(2)),
             playback_control: Arc::new(Mutex::new(PlaybackControl::default())),
             web: WebSources::default(),
+            ingest_slot: IngestSlot::default(),
             shutdown,
             system,
         })
@@ -439,11 +442,15 @@ impl ChannelManager {
         &self,
         config: &PlayoutConfig,
     ) -> Result<Vec<LiveListenerConfig>, ServiceError> {
+        let now = validity_now();
+
         config
             .ingest
             .listeners
             .iter()
-            .filter(|input| input.enabled && matches!(input.backend.as_str(), "rtmp" | "srt"))
+            .filter(|input| {
+                input.accepts_at(now) && matches!(input.backend.as_str(), "rtmp" | "srt")
+            })
             .map(|input| {
                 Ok(LiveListenerConfig {
                     id: input.id,

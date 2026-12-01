@@ -2,7 +2,9 @@
 
 With live ingest, you can switch from playlist or folder mode to an incoming live stream.
 
-Configure one or more RTMP or SRT listeners in the channel's playout settings.
+Live inputs are managed in **Media → Live inputs**, next to files and web
+pages. Each live input is an RTMP or SRT listener with a link of its own; the
+list shows the link a publisher sends to, its validity and how it goes on air.
 For example, an RTMP listen address is:
 
 ```
@@ -28,8 +30,8 @@ probing options such as `probesize` and `analyzeduration` are also supported.
 Reducing probing can prevent delayed tracks from being detected.
 
 Ingest mode **can't** pull from a server: it listens for incoming publishers.
-Up to eight RTMP/SRT listeners may be configured per channel. Enabled listeners
-run at the same time, and each listener of the same protocol needs a distinct
+Up to 64 live inputs may be stored per channel, of which 16 can be enabled.
+Enabled listeners inside their validity window run at the same time, and each listener of the same protocol needs a distinct
 port. Priorities range from 0 to 100. When sources become ready together,
 higher priority wins, followed by the stable listener ID. In automatic mode an active takeover is
 not pre-empted by another listener. Changes are applied when the configuration is saved,
@@ -45,9 +47,68 @@ publisher may need to reconnect after a transport change. An unchanged connected
 standby input keeps its connection. With no enabled listeners, the relay sleeps
 until settings change.
 
+#### Links
+
+**New link** in the editor of a live input asks the server for a listener
+address on a port that no live input of any channel uses, protected by a random
+24-character key: the stream key of an RTMP link, or the `passphrase` of an SRT
+link. Give every transmission its own live input, and with it its own link.
+Generating a new link for an existing live input replaces the old one when the
+live input is saved. The address is requested with
+`GET /api/ingest/{channel_id}/link?backend=rtmp` (or `srt`).
+
+A listener on `0.0.0.0` accepts publishers on every address of the server; the
+panel then shows the link with the host name the panel itself was opened with.
+
+#### Validity
+
+A live input can have an opening and a closing time (`valid_from` and
+`valid_until`, RFC 3339 timestamps in UTC; the panel edits them in the timezone
+of the channel). Outside this window its listener is closed: a publisher cannot
+connect before the opening time, and at the closing time the listener closes,
+which also ends a running transmission and returns the program to the playlist.
+An empty time means no limit on that side.
+
+`POST /api/control/{channel_id}/ingest/extend` with
+`{"listener_id": 1, "minutes": 15}` moves the closing time later. An expired
+link is extended from the current time. The player page and the list of live
+inputs have buttons for this.
+
+#### Live inputs in a playlist
+
+A playlist entry with the source `ingest://<id>` shows a live input for the
+slot of that entry. Drag a live input from the media list of the player into
+the playlist, as with a file; the slot is as long as the validity window, or
+one hour without one, and can be edited.
+
+```json
+{
+    "in": 0,
+    "out": 3600,
+    "duration": 3600,
+    "title": "Sunday service",
+    "source": "ingest://3"
+}
+```
+
+Each live input chooses how it goes on air:
+
+- **In the playlist** (`auto_takeover` off): the transmission goes on air only
+  during its playlist entry. A publisher may connect earlier and waits on
+  standby. Until its picture arrives, and after it stops, the entry shows the
+  filler, or black without one, so the schedule keeps its timing. At the end of
+  the slot the program continues with the next entry.
+- **As soon as it connects** (`auto_takeover` on): the transmission interrupts
+  the playlist whenever it arrives, as described below. A playlist entry for
+  such a live input only reserves time for it.
+
+Extending a live input also lengthens the playlist slot that shows it at that
+moment. The playlist then continues with the entry scheduled for the time the
+extended slot ends.
+
 #### Manual live takeover
 
-In **Settings → Ingest**, each listener has its own **Automatically put this input on air** switch, enabled by default. Disable it for an input to keep that signal on standby until selected manually. Saving this policy does not require a channel restart and does not interrupt a source already on air. Listener policies are stored per row in `config_live_input.auto_takeover`. Listener IDs remain stable across configuration updates.
+In the editor of a live input, **Going on air** selects between the playlist and an automatic takeover. A live input set to **In the playlist** stays on standby outside its playlist entries until it is selected manually. Saving this policy does not require a channel restart and does not interrupt a source already on air. Listener policies are stored per row in `config_live_input.auto_takeover`. Listener IDs remain stable across configuration updates.
 
 The player page shows a small button for each enabled, manually controlled input next to
 the control-lock button. Unlock the controls first. **No signal** is disabled;

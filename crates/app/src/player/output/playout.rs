@@ -19,6 +19,7 @@ use crate::{
     player::{
         controller::{ChannelManager, ProcessingGuard, loudness_config},
         graphics::manual,
+        ingest::{self, ingest_source_id},
         input::source_generator,
         process_diagnostics::ProcessDiagnostics,
         utils::{Media, sec_to_time},
@@ -163,6 +164,7 @@ pub async fn player(manager: ChannelManager) -> Result<(), ServiceError> {
         .await
         .map_err(engine_error)?;
     drop(saved);
+    let validity_watch = ingest::watch_validity(manager.clone());
     if count > 0 {
         info!(channel = config.general.channel_id; "Started {count} live listener(s)");
     }
@@ -175,6 +177,7 @@ pub async fn player(manager: ChannelManager) -> Result<(), ServiceError> {
         _ => play_loop(manager.clone(), &config, &playout, None, graphics_canvas).await,
     };
 
+    drop(validity_watch);
     drop(demand_watcher);
     manager.logo_control.stop();
     manager.graphics.cancel();
@@ -444,14 +447,15 @@ async fn play_loop(
                 )
             });
 
-        let result = match current_page {
-            Some(page_id) => {
-                play_web_page(&manager, playout, page_id, web_geometry, options).await?
-            }
-            None => playout
+        let result = if let Some(page_id) = current_page {
+            play_web_page(&manager, playout, page_id, web_geometry, options).await?
+        } else if let Some(listener_id) = ingest_source_id(&node.source) {
+            ingest::play_ingest_slot(&manager, playout, config, listener_id, &options).await?
+        } else {
+            playout
                 .play_clip(node.source.clone(), options)
                 .await
-                .map_err(engine_error)?,
+                .map_err(engine_error)?
         };
 
         match result {

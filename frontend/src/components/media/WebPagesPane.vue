@@ -36,6 +36,17 @@ function host(url: string) {
     }
 }
 
+/** What is shown of the page behind its host. */
+function path(url: string) {
+    try {
+        const { pathname, search } = new URL(url)
+
+        return pathname === '/' && !search ? '' : pathname + search
+    } catch {
+        return ''
+    }
+}
+
 function create() {
     editing.value = undefined
     editorOpen.value = true
@@ -90,24 +101,46 @@ defineExpose({ create })
             </button>
         </div>
 
-        <table v-else class="table table-zebra table-fixed">
+        <table v-else class="table table-zebra">
+            <thead class="sticky top-0 z-1 bg-base-100 text-base-content/70">
+                <tr>
+                    <th>{{ t('web.name') }}</th>
+                    <th class="hidden sm:table-cell">{{ t('web.url') }}</th>
+                    <th class="hidden text-center md:table-cell">{{ t('web.stepCount') }}</th>
+                    <th class="hidden text-center md:table-cell">{{ t('web.sound') }}</th>
+                    <th class="hidden text-center lg:table-cell">{{ t('web.zoom') }}</th>
+                    <th class="hidden text-center lg:table-cell">{{ t('web.prerollShort') }}</th>
+                    <th v-if="canManage" class="w-px text-right">{{ t('media.actions') }}</th>
+                </tr>
+            </thead>
             <tbody>
-                <tr
-                    v-for="page in webPages.pages"
-                    :key="page.id"
-                    class="grid grid-cols-[auto_112px] border-b border-base-content/20"
-                >
-                    <td class="flex min-w-0 items-center gap-2 px-2 py-1.5">
-                        <i class="bi-globe2 shrink-0" aria-hidden="true" />
-                        <span class="truncate" :title="page.name">{{ page.name }}</span>
-                        <span class="hidden truncate text-xs text-base-content/50 sm:inline" :title="page.url">
-                            {{ host(page.url) }}
-                        </span>
+                <tr v-for="page in webPages.pages" :key="page.id">
+                    <td>
+                        <div class="flex items-center gap-2">
+                            <i class="bi-globe2 shrink-0" aria-hidden="true" />
+                            <span class="font-bold break-all">{{ page.name }}</span>
+                        </div>
+                        <div class="mt-1 truncate text-xs text-base-content/70 sm:hidden">{{ host(page.url) }}</div>
                     </td>
-                    <td class="flex items-center justify-end gap-1 px-2 py-1.5">
+                    <td class="hidden max-w-0 sm:table-cell sm:w-2/5">
+                        <div class="truncate text-sm" :title="page.url">{{ host(page.url) }}</div>
+                        <div class="truncate font-mono text-xs text-base-content/60" :title="page.url">
+                            {{ path(page.url) }}
+                        </div>
+                    </td>
+                    <td class="hidden text-center md:table-cell">{{ page.steps.length }}</td>
+                    <td class="hidden text-center md:table-cell">
+                        <i
+                            :class="page.audio ? 'bi-volume-up-fill' : 'bi-volume-mute text-base-content/40'"
+                            :title="t(page.audio ? 'web.soundOn' : 'web.soundOff')"
+                            :aria-label="t(page.audio ? 'web.soundOn' : 'web.soundOff')"
+                        />
+                    </td>
+                    <td class="hidden text-center lg:table-cell">{{ Math.round(page.zoom * 100) }}%</td>
+                    <td class="hidden text-center lg:table-cell">{{ page.preroll }} s</td>
+                    <td v-if="canManage" class="text-right whitespace-nowrap">
                         <button
-                            v-if="canManage"
-                            class="w-7 cursor-pointer disabled:cursor-wait"
+                            class="btn btn-ghost btn-xs disabled:cursor-wait"
                             :title="t('web.test')"
                             :aria-label="`${t('web.test')}: ${page.name}`"
                             :disabled="webPages.testingId !== 0"
@@ -121,8 +154,7 @@ defineExpose({ create })
                             <i v-else class="bi-play-fill" aria-hidden="true" />
                         </button>
                         <button
-                            v-if="canManage"
-                            class="w-7 cursor-pointer"
+                            class="btn btn-ghost btn-xs"
                             :title="t('web.edit')"
                             :aria-label="`${t('web.edit')}: ${page.name}`"
                             @click="edit(page)"
@@ -130,8 +162,7 @@ defineExpose({ create })
                             <i class="bi-pencil-square" aria-hidden="true" />
                         </button>
                         <button
-                            v-if="canManage"
-                            class="w-7 cursor-pointer opacity-30 hover:opacity-100 focus-visible:opacity-100"
+                            class="btn btn-ghost btn-xs opacity-50 hover:opacity-100 focus-visible:opacity-100"
                             :title="t('web.delete')"
                             :aria-label="`${t('web.delete')}: ${page.name}`"
                             @click="deleting = page"

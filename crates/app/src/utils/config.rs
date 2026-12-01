@@ -6,7 +6,7 @@ use std::{
 };
 
 use flexi_logger::Level;
-use jiff::{civil::Time, tz::TimeZone};
+use jiff::{Timestamp, civil::Time, tz::TimeZone};
 use serde::{Deserialize, Serialize};
 use sqlx::{Pool, Sqlite};
 use tokio::{fs, io::AsyncReadExt};
@@ -815,6 +815,15 @@ pub struct LiveInput {
     pub identifier: String,
     pub options: BTreeMap<String, String>,
     pub demuxer_options: BTreeMap<String, String>,
+    /// The listener opens at this time; `None` opens it right away.
+    #[serde(default)]
+    #[ts(type = "string | null")]
+    pub valid_from: Option<Timestamp>,
+    /// The listener closes at this time, which also ends a running
+    /// transmission; `None` keeps it open.
+    #[serde(default)]
+    #[ts(type = "string | null")]
+    pub valid_until: Option<Timestamp>,
 }
 
 fn default_live_idle_timeout_ms() -> u32 {
@@ -834,11 +843,31 @@ impl Default for LiveInput {
             identifier: String::new(),
             options: BTreeMap::new(),
             demuxer_options: BTreeMap::new(),
+            valid_from: None,
+            valid_until: None,
         }
     }
 }
 
 impl LiveInput {
+    /// Whether the listener accepts a publisher at `now`: it is enabled and
+    /// `now` lies inside its validity window.
+    pub fn accepts_at(&self, now: Timestamp) -> bool {
+        self.enabled
+            && self.valid_from.is_none_or(|from| now >= from)
+            && self.valid_until.is_none_or(|until| now < until)
+    }
+
+    pub fn validate_window(&self) -> Result<(), String> {
+        if let (Some(from), Some(until)) = (self.valid_from, self.valid_until)
+            && from >= until
+        {
+            return Err("live listener validity must end after it begins".to_string());
+        }
+
+        Ok(())
+    }
+
     pub fn listen_port(&self) -> Result<u16, String> {
         match self.backend.as_str() {
             "rtmp" => parse_rtmp_ingest_port(&self.identifier),
@@ -2674,7 +2703,43 @@ mod output_tests {
 
 #[cfg(test)]
 mod ingest_tests {
+    use jiff::Timestamp;
+
     use super::{Ingest, LiveInput, MIN_INGEST_PORT, parse_rtmp_ingest_port};
+
+    #[test]
+    fn listener_accepts_publishers_only_inside_its_validity_window() {
+        let at = |time: &str| time.parse::<Timestamp>().unwrap();
+        let mut input = LiveInput {
+            enabled: true,
+            valid_from: Some(at("2026-12-01T20:00:00Z")),
+            valid_until: Some(at("2026-12-01T21:00:00Z")),
+            ..LiveInput::default()
+        };
+
+        assert!(!input.accepts_at(at("2026-12-01T19:59:59Z")));
+        assert!(input.accepts_at(at("2026-12-01T20:00:00Z")));
+        assert!(input.accepts_at(at("2026-12-01T20:59:59Z")));
+        assert!(!input.accepts_at(at("2026-12-01T21:00:00Z")));
+        assert!(input.validate_window().is_ok());
+
+        input.valid_from = None;
+
+        assert!(input.accepts_at(at("2026-01-01T00:00:00Z")));
+
+        input.valid_until = None;
+
+        assert!(input.accepts_at(at("2030-01-01T00:00:00Z")));
+
+        input.enabled = false;
+
+        assert!(!input.accepts_at(at("2026-12-01T20:30:00Z")));
+
+        input.valid_from = Some(at("2026-12-01T21:00:00Z"));
+        input.valid_until = Some(at("2026-12-01T21:00:00Z"));
+
+        assert!(input.validate_window().is_err());
+    }
 
     #[test]
     fn ingest_api_uses_only_the_listener_list() {
