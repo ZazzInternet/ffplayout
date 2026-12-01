@@ -317,8 +317,17 @@ declare global {
         slot_remaining: number | null
     }
 
+    interface ConfigUpdate {
+        /** The running channel has to reload to use the saved settings. */
+        requires_restart: boolean
+        /** That reload closes the outputs instead of only reading the schedule again. */
+        interrupts_output?: boolean
+    }
+
     interface PlayoutStatus {
         running?: boolean
+        /** The filler replaces the schedule while the outputs keep running. */
+        paused?: boolean
         ingest_inputs?: LiveInputStatus[]
         ingest_slot?: IngestSlot | null
         media: PlaylistItem

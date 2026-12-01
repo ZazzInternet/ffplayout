@@ -4,6 +4,12 @@ import { useGraphicMetadata } from '@/composables/graphicMetadata'
 import GraphicSourceInfo from './GraphicSourceInfo.vue'
 import { useI18n } from 'vue-i18n'
 import GraphicPositionEditor from '@/components/graphics/GraphicPositionEditor.vue'
+import EventTimeline from './EventTimeline.vue'
+import RepeatField from './RepeatField.vue'
+import SegmentedField from './SegmentedField.vue'
+import SliderField from './SliderField.vue'
+import StepperField from './StepperField.vue'
+import { graphicLayerSource, moveGraphicEvent } from '@/composables/graphicsTimeline'
 import { useConfig } from '@/stores/config'
 import FileBrowserModal from '@/components/utils/FileBrowserModal.vue'
 import type { BrowserLoader } from '@/composables/fileBrowser'
@@ -37,14 +43,47 @@ const { modified, events, issues, canSave } = usePlaylistGraphicsValidation(
 const selected = ref<number | undefined>(0)
 const browsing = ref<number>()
 const beyondEnd = computed(() => events.value?.some((event) => event.at >= props.duration))
-const repeats = ['repeat', 'source_repeat'] as const
-const transitions = ['fade_in', 'duration', 'fade_out', 'pause'] as const
+const actionIcons: Record<GraphicAction, string> = {
+    take: 'bi-play-fill',
+    update: 'bi-sliders',
+    stop: 'bi-stop-fill',
+    visibility: 'bi-eye',
+    clear: 'bi-eraser',
+    clear_all: 'bi-x-octagon',
+}
+const actionOptions = computed(() =>
+    graphicActions.map((value) => ({
+        value,
+        label: t(`graphicsEditor.actions.${value}`),
+        icon: actionIcons[value],
+    })),
+)
+const sourceEndOptions = computed(() => [
+    { value: 'hide' as const, label: t('graphicsEditor.hide'), icon: 'bi-eye-slash' },
+    { value: 'hold_last' as const, label: t('graphicsEditor.holdLast'), icon: 'bi-pause-fill' },
+])
+// Sliders cover the usual range; the numeric field beside them accepts any valid value.
+const timeMax = computed(() =>
+    props.manual || !Number.isFinite(props.duration) || props.duration <= 0 ? 60 : Math.max(1, props.duration),
+)
+const fadeMax = computed(() => Math.min(10, timeMax.value))
+const showTimeline = computed(
+    () => !props.manual && !!events.value?.length && Number.isFinite(props.duration) && props.duration > 0,
+)
+const invalidRows = computed(() => issues.value.map((issue) => issue.index))
 const extensions = ['png', 'gif', 'avif', 'mov', 'qt', 'mp4', 'm4v', 'mkv', 'webm', 'avi', 'ts', 'm2ts', 'mts']
 
-const sourcePath = computed(() => {
-    const event = selected.value === undefined ? undefined : events.value?.[selected.value]
-    return event?.action === 'take' ? event.source?.trim() : undefined
+/** The graphic an action refers to: its own file, or the one a layer update repositions. */
+const reference = computed(() => {
+    const index = selected.value
+    const event = index === undefined ? undefined : events.value?.[index]
+    if (event?.action === 'take') return event
+    return event?.action === 'update' ? graphicLayerSource(events.value!, index!) : undefined
 })
+const sourcePath = computed(() => reference.value?.source?.trim() || undefined)
+const sourceSize = computed<[number, number] | undefined>(() =>
+    mediaInfo.value?.width && mediaInfo.value?.height ? [mediaInfo.value.width, mediaInfo.value.height] : undefined,
+)
 const mediaInfo = useGraphicMetadata(
     () => props.channel,
     () => sourcePath.value,
@@ -80,6 +119,18 @@ function totalDuration(event: GraphicEvent) {
 
 function number(event: Event): number {
     return (event.target as HTMLInputElement).valueAsNumber
+}
+
+/** Changing a time keeps the list ordered, as validation requires. */
+function setAt(index: number, at: number) {
+    const moved = moveGraphicEvent(events.value!, index, at)
+    timeline(moved.events, moved.index)
+}
+
+function timeline(next: GraphicEvent[], index: number) {
+    browsing.value = undefined
+    publish(next)
+    selected.value = index
 }
 
 function text(event: Event): string {
@@ -158,6 +209,16 @@ function source(path: string) {
         <p v-if="!manual && !modified && canSave && (issues.length || events === undefined)" class="text-sm my-2">
             {{ t('graphicsEditor.preserve') }}
         </p>
+        <EventTimeline
+            v-if="showTimeline"
+            :events="events!"
+            :duration="duration"
+            :selected="selected"
+            :invalid="invalidRows"
+            :icons="actionIcons"
+            @select="selected = $event"
+            @change="timeline"
+        />
         <div v-for="(event, index) in events" :key="index" class="border border-base-content/30 rounded-sm mb-2">
             <div v-if="!embedded" class="flex items-center gap-1 bg-base-200 p-2">
                 <button
@@ -166,7 +227,9 @@ function source(path: string) {
                     :aria-expanded="selected === index"
                     @click="selected = selected === index ? undefined : index"
                 >
-                    {{ index + 1 }} · {{ event.at }} s · {{ t(`graphicsEditor.actions.${event.action}`) }}
+                    <i :class="selected === index ? 'bi-chevron-down' : 'bi-chevron-right'" aria-hidden="true" />
+                    {{ index + 1 }} · {{ event.at }} s · <i :class="actionIcons[event.action]" aria-hidden="true" />
+                    {{ t(`graphicsEditor.actions.${event.action}`) }}
                     <span v-if="event.layer !== undefined"> · {{ t('graphicsEditor.layer') }} {{ event.layer }}</span>
                 </button>
                 <button
@@ -175,9 +238,10 @@ function source(path: string) {
                     v-if="!manual"
                     :disabled="index === 0"
                     :aria-label="t('graphicsEditor.up')"
+                    :title="t('graphicsEditor.up')"
                     @click="move(index, -1)"
                 >
-                    <i class="bi-arrow-up" />
+                    <i class="bi-arrow-up" aria-hidden="true" />
                 </button>
                 <button
                     type="button"
@@ -185,61 +249,61 @@ function source(path: string) {
                     v-if="!manual"
                     :disabled="index === events!.length - 1"
                     :aria-label="t('graphicsEditor.down')"
+                    :title="t('graphicsEditor.down')"
                     @click="move(index, 1)"
                 >
-                    <i class="bi-arrow-down" />
+                    <i class="bi-arrow-down" aria-hidden="true" />
                 </button>
                 <button
                     type="button"
                     class="btn btn-xs btn-square"
                     v-if="!manual"
                     :aria-label="t('graphicsEditor.remove')"
+                    :title="t('graphicsEditor.remove')"
                     @click="remove(index)"
                 >
-                    <i class="bi-trash" />
+                    <i class="bi-trash" aria-hidden="true" />
                 </button>
             </div>
             <div v-if="embedded || selected === index" class="p-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <label v-if="!manual" class="fieldset"
-                    ><span>{{ t('graphicsEditor.at') }}</span
-                    ><input
-                        :value="event.at"
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        class="input input-sm w-full"
-                        @input="update(index, { at: number($event) })"
-                /></label>
-                <label v-if="!manual" class="fieldset"
-                    ><span>{{ t('graphicsEditor.action') }}</span
-                    ><select
-                        :value="event.action"
-                        class="select select-sm w-full"
-                        @change="action(index, text($event) as GraphicAction)"
-                    >
-                        <option v-for="value in graphicActions" :key="value" :value="value">
-                            {{ t(`graphicsEditor.actions.${value}`) }}
-                        </option>
-                    </select></label
-                >
-                <label v-if="event.action !== 'clear_all'" class="fieldset"
-                    ><span>{{ t('graphicsEditor.layer') }}</span
-                    ><input
-                        :value="event.layer"
-                        :disabled="fixedLayer"
-                        type="number"
-                        min="0"
-                        step="1"
-                        class="input input-sm w-full"
-                        @input="update(index, { layer: number($event) })"
-                /></label>
-                <label v-if="event.action === 'visibility'" class="flex items-center gap-2"
+                <SegmentedField
+                    v-if="!manual"
+                    class="sm:col-span-2"
+                    :model-value="event.action"
+                    :label="t('graphicsEditor.action')"
+                    :options="actionOptions"
+                    @update:model-value="action(index, $event)"
+                />
+                <SliderField
+                    v-if="!manual"
+                    class="sm:col-span-2"
+                    :model-value="event.at"
+                    :label="t('graphicsEditor.at')"
+                    :min="0"
+                    :max="timeMax"
+                    :hard-max="null"
+                    :step="0.1"
+                    unit="s"
+                    @update:model-value="setAt(index, $event)"
+                />
+                <StepperField
+                    v-if="event.action !== 'clear_all'"
+                    :model-value="event.layer ?? 0"
+                    :label="t('graphicsEditor.layer')"
+                    :min="0"
+                    :max="Number.MAX_SAFE_INTEGER"
+                    :disabled="fixedLayer"
+                    @update:model-value="update(index, { layer: $event })"
+                />
+                <label v-if="event.action === 'visibility'" class="flex items-center gap-2 self-end pb-1"
                     ><input
                         type="checkbox"
-                        class="checkbox checkbox-sm"
+                        class="toggle toggle-sm toggle-primary"
                         :checked="event.visible"
                         @change="update(index, { visible: checked($event) })"
-                    />{{ t('graphicsEditor.visible') }}</label
+                    /><i :class="event.visible ? 'bi-eye' : 'bi-eye-slash'" aria-hidden="true" />{{
+                        t('graphicsEditor.visible')
+                    }}</label
                 >
                 <label v-if="event.action === 'take'" class="fieldset sm:col-span-2">
                     <span>{{ t('graphicsEditor.source') }}</span>
@@ -248,28 +312,26 @@ function source(path: string) {
                             :value="event.source"
                             type="text"
                             class="input input-sm join-item min-w-0 w-full"
-                            @input="update(index, { source: text($event) })" /><button
+                            @input="update(index, { source: text($event) })"
+                        /><button
                             type="button"
-                            class="btn btn-sm join-item"
+                            class="btn btn-sm btn-primary join-item"
                             :aria-label="t('fileBrowser.title')"
                             @click="browsing = index"
                         >
-                            <i class="bi-folder2-open" /></button
-                    ></span>
+                            <i class="bi-folder2-open" aria-hidden="true" />{{ t('graphicsEditor.browse') }}
+                        </button></span
+                    >
                     <GraphicSourceInfo :info="mediaInfo" />
                 </label>
-                <div v-if="event.action === 'take'" class="fieldset sm:col-span-2">
-                    <label class="flex gap-2 items-center">
-                        <input
-                            type="checkbox"
-                            class="toggle toggle-sm"
-                            :checked="event.high_quality !== false"
-                            @change="update(index, { high_quality: checked($event) })"
-                        />
-                        {{ t('graphicsPage.highQuality') }}
-                    </label>
-                    <p class="text-xs">{{ t('graphicsPage.qualityHelp') }}</p>
-                </div>
+                <label v-if="event.action === 'update'" class="flex gap-2 items-center sm:col-span-2"
+                    ><input
+                        type="checkbox"
+                        class="toggle toggle-sm"
+                        :checked="event.position != null"
+                        @change="optional(index, 'position', checked($event), [0, 0])"
+                    />{{ t('graphicsEditor.changePosition') }}</label
+                >
                 <GraphicPositionEditor
                     v-if="event.action === 'take' && event.source && canvas[0] > 0 && canvas[1] > 0"
                     :channel="channel"
@@ -277,169 +339,205 @@ function source(path: string) {
                     :canvas="canvas"
                     :position="event.position ?? [0, 0]"
                     :size="event.size ?? undefined"
-                    :source-size="
-                        mediaInfo?.width && mediaInfo?.height ? [mediaInfo.width, mediaInfo.height] : undefined
-                    "
+                    :source-size="sourceSize"
                     :opacity="event.opacity ?? undefined"
                     @layout="update(index, $event)"
                 />
+                <GraphicPositionEditor
+                    v-else-if="
+                        event.action === 'update' &&
+                        event.position != null &&
+                        selected === index &&
+                        reference?.source &&
+                        canvas[0] > 0 &&
+                        canvas[1] > 0
+                    "
+                    :channel="channel"
+                    :source="reference.source"
+                    :canvas="canvas"
+                    :position="event.position"
+                    :size="reference.size ?? undefined"
+                    :source-size="sourceSize"
+                    :opacity="event.opacity ?? reference.opacity ?? undefined"
+                    :resizable="false"
+                    @layout="$event.position && update(index, { position: $event.position })"
+                />
                 <template v-if="event.action === 'take' || event.action === 'update'">
-                    <div class="fieldset sm:col-span-2">
-                        <label v-if="event.action === 'update'" class="flex gap-2 items-center"
-                            ><input
-                                type="checkbox"
-                                class="checkbox checkbox-sm"
-                                :checked="event.position != null"
-                                @change="optional(index, 'position', checked($event), [0, 0])"
-                            />{{ t('graphicsEditor.position') }}</label
-                        >
-                        <span v-else>{{ t('graphicsEditor.position') }}</span>
-                        <div v-if="event.action === 'take' || event.position != null" class="grid grid-cols-2 gap-2">
-                            <label class="fieldset"
-                                ><span>X (px)</span
-                                ><input
-                                    :value="event.position?.[0] ?? 0"
-                                    type="number"
-                                    step="1"
-                                    class="input input-sm w-full"
-                                    @input="pair(index, 'position', 0, number($event))"
-                            /></label>
-                            <label class="fieldset"
-                                ><span>Y (px)</span
-                                ><input
-                                    :value="event.position?.[1] ?? 0"
-                                    type="number"
-                                    step="1"
-                                    class="input input-sm w-full"
-                                    @input="pair(index, 'position', 1, number($event))"
-                            /></label>
-                        </div>
-                    </div>
-                    <div v-for="field in ['opacity', 'z_index'] as const" :key="field" class="fieldset">
-                        <label v-if="event.action === 'update'" class="flex gap-2 items-center"
-                            ><input
-                                type="checkbox"
-                                class="checkbox checkbox-sm"
-                                :checked="event[field] != null"
-                                @change="optional(index, field, checked($event), field === 'opacity' ? 1 : 0)"
-                            />{{ t(`graphicsEditor.${field}`) }}</label
-                        >
-                        <label v-if="event.action === 'take' || event[field] != null" class="fieldset">
-                            <span v-if="event.action === 'take'">{{ t(`graphicsEditor.${field}`) }}</span>
-                            <input
-                                :value="event[field] ?? (field === 'opacity' ? 1 : 0)"
-                                type="number"
-                                :min="field === 'opacity' ? 0 : undefined"
-                                :max="field === 'opacity' ? 1 : undefined"
-                                :step="field === 'opacity' ? 0.05 : 1"
-                                :aria-label="t(`graphicsEditor.${field}`)"
-                                class="input input-sm w-full"
-                                @input="update(index, { [field]: number($event) })"
-                            />
-                        </label>
-                    </div>
+                    <label v-if="event.action === 'update'" class="flex gap-2 items-center sm:col-span-2"
+                        ><input
+                            type="checkbox"
+                            class="toggle toggle-sm"
+                            :checked="event.opacity != null"
+                            @change="optional(index, 'opacity', checked($event), 1)"
+                        />{{ t('graphicsEditor.changeOpacity') }}</label
+                    >
+                    <SliderField
+                        v-if="event.action === 'take' || event.opacity != null"
+                        class="sm:col-span-2"
+                        :model-value="event.opacity ?? 1"
+                        :label="t('graphicsEditor.opacityPercent')"
+                        percent
+                        @update:model-value="update(index, { opacity: $event })"
+                    />
                 </template>
                 <template v-if="event.action === 'take'">
+                    <SliderField
+                        class="sm:col-span-2"
+                        :model-value="event.fade_in ?? 0"
+                        :label="t('graphicsEditor.fade_in')"
+                        :max="fadeMax"
+                        :hard-max="null"
+                        :step="0.1"
+                        unit="s"
+                        @update:model-value="update(index, { fade_in: $event })"
+                    />
                     <div class="fieldset sm:col-span-2">
                         <label class="flex items-center gap-2"
                             ><input
                                 type="checkbox"
-                                class="checkbox checkbox-sm"
-                                :checked="event.size != null"
-                                @change="optional(index, 'size', checked($event), [...canvas])"
-                            />{{ t('graphicsEditor.size') }}</label
-                        >
-                        <div v-if="event.size" class="grid grid-cols-2 gap-2">
-                            <label class="fieldset"
-                                ><span>{{ t('graphicsEditor.width') }}</span
-                                ><input
-                                    :value="event.size[0]"
-                                    type="number"
-                                    min="2"
-                                    max="8192"
-                                    step="2"
-                                    class="input input-sm w-full"
-                                    @input="pair(index, 'size', 0, number($event))"
-                            /></label>
-                            <label class="fieldset"
-                                ><span>{{ t('graphicsEditor.height') }}</span
-                                ><input
-                                    :value="event.size[1]"
-                                    type="number"
-                                    min="2"
-                                    max="8192"
-                                    step="2"
-                                    class="input input-sm w-full"
-                                    @input="pair(index, 'size', 1, number($event))"
-                            /></label>
-                        </div>
-                    </div>
-                    <div v-for="field in transitions" :key="field" class="fieldset">
-                        <label v-if="field === 'duration'" class="flex items-center gap-2"
-                            ><input
-                                type="checkbox"
-                                class="checkbox checkbox-sm"
+                                class="toggle toggle-sm"
                                 :checked="totalDuration(event) != null"
-                                @change="optional(index, 'duration', checked($event), 4)"
+                                @change="optional(index, 'duration', checked($event), Math.min(4, timeMax))"
                             />{{ t('graphicsEditor.duration') }}</label
                         >
-                        <label v-if="field !== 'duration' || totalDuration(event) != null" class="fieldset"
-                            ><span v-if="field !== 'duration'">{{ t(`graphicsEditor.${field}`) }}</span
-                            ><input
-                                :value="field === 'duration' ? totalDuration(event) : (event[field] ?? 0)"
-                                type="number"
-                                min="0"
-                                step="0.1"
-                                :aria-label="t(`graphicsEditor.${field}`)"
-                                class="input input-sm w-full"
-                                @input="update(index, { [field]: number($event) })"
-                        /></label>
-                        <span v-if="field === 'duration' && totalDuration(event) == null" class="text-xs">{{
+                        <SliderField
+                            v-if="totalDuration(event) != null"
+                            :model-value="totalDuration(event)!"
+                            :label="t('graphicsEditor.duration')"
+                            hide-label
+                            :max="timeMax"
+                            :hard-max="null"
+                            :step="0.1"
+                            unit="s"
+                            @update:model-value="update(index, { duration: $event })"
+                        />
+                        <span v-else class="text-xs text-base-content/70">{{
                             t(manual ? 'graphicsPage.untilStop' : 'graphicsEditor.untilStop')
                         }}</span>
                     </div>
-                    <div v-for="field in repeats" :key="field" class="fieldset">
-                        <label class="fieldset"
-                            ><span>{{ t(`graphicsEditor.${field}`) }}</span
-                            ><select
-                                :value="
-                                    (event[field] ?? (field === 'repeat' ? 1 : 'forever')) === 'forever'
-                                        ? 'forever'
-                                        : 'count'
-                                "
-                                class="select select-sm w-full"
-                                @change="update(index, { [field]: text($event) === 'forever' ? 'forever' : 1 })"
-                            >
-                                <option value="count">{{ t('graphicsEditor.count') }}</option>
-                                <option value="forever">{{ t('graphicsEditor.forever') }}</option>
-                            </select></label
-                        >
-                        <input
-                            v-if="(event[field] ?? (field === 'repeat' ? 1 : 'forever')) !== 'forever'"
-                            :value="event[field] ?? 1"
-                            type="number"
-                            min="1"
-                            step="1"
-                            :aria-label="t(`graphicsEditor.${field}`)"
-                            class="input input-sm w-full"
-                            @input="update(index, { [field]: number($event) })"
-                        />
-                    </div>
-                    <label class="fieldset sm:col-span-2"
-                        ><span>{{ t('graphicsEditor.source_end') }}</span
-                        ><select
-                            :value="event.source_end ?? 'hide'"
-                            class="select select-sm w-full"
-                            @change="update(index, { source_end: text($event) as 'hide' | 'hold_last' })"
-                        >
-                            <option value="hide">{{ t('graphicsEditor.hide') }}</option>
-                            <option value="hold_last">{{ t('graphicsEditor.holdLast') }}</option>
-                        </select></label
-                    >
-                    <p class="text-xs text-base-content/70 sm:col-span-2">
-                        {{ t(manual ? 'graphicsPage.repeatHelp' : 'graphicsEditor.repeatHelp') }}
-                    </p>
+                    <SliderField
+                        class="sm:col-span-2"
+                        :model-value="event.fade_out ?? 0"
+                        :label="t('graphicsEditor.fade_out')"
+                        :max="fadeMax"
+                        :hard-max="null"
+                        :step="0.1"
+                        unit="s"
+                        @update:model-value="update(index, { fade_out: $event })"
+                    />
+                    <RepeatField
+                        class="sm:col-span-2"
+                        :model-value="event.repeat ?? 1"
+                        :label="t('graphicsEditor.repeat')"
+                        @update:model-value="update(index, { repeat: $event })"
+                    />
+                    <SliderField
+                        v-if="(event.repeat ?? 1) !== 1 || (event.pause ?? 0) > 0"
+                        class="sm:col-span-2"
+                        :model-value="event.pause ?? 0"
+                        :label="t('graphicsEditor.pause')"
+                        :max="60"
+                        :hard-max="null"
+                        :step="0.1"
+                        unit="s"
+                        @update:model-value="update(index, { pause: $event })"
+                    />
                 </template>
+                <details
+                    v-if="event.action === 'take' || event.action === 'update'"
+                    class="sm:col-span-2 border-t border-base-content/20 pt-2"
+                >
+                    <summary class="cursor-pointer text-sm font-semibold">
+                        <i class="bi-gear" aria-hidden="true" /> {{ t('graphicsEditor.advanced') }}
+                    </summary>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-2">
+                        <div v-if="event.action === 'take' || event.position != null" class="fieldset sm:col-span-2">
+                            <span>{{ t('graphicsEditor.position') }}</span>
+                            <div class="grid grid-cols-2 gap-2">
+                                <label v-for="axis in [0, 1]" :key="axis" class="fieldset"
+                                    ><span>{{ axis ? 'Y' : 'X' }} (px)</span
+                                    ><input
+                                        :value="event.position?.[axis] ?? 0"
+                                        type="number"
+                                        step="1"
+                                        class="input input-sm w-full"
+                                        @input="pair(index, 'position', axis, number($event))"
+                                /></label>
+                            </div>
+                        </div>
+                        <div v-if="event.action === 'take'" class="fieldset sm:col-span-2">
+                            <label class="flex items-center gap-2"
+                                ><input
+                                    type="checkbox"
+                                    class="toggle toggle-sm"
+                                    :checked="event.size != null"
+                                    @change="optional(index, 'size', checked($event), [...canvas])"
+                                />{{ t('graphicsEditor.size') }}</label
+                            >
+                            <div v-if="event.size" class="grid grid-cols-2 gap-2">
+                                <label v-for="axis in [0, 1]" :key="axis" class="fieldset"
+                                    ><span>{{ t(axis ? 'graphicsEditor.height' : 'graphicsEditor.width') }}</span
+                                    ><input
+                                        :value="event.size[axis]"
+                                        type="number"
+                                        min="2"
+                                        max="8192"
+                                        step="2"
+                                        class="input input-sm w-full"
+                                        @input="pair(index, 'size', axis, number($event))"
+                                /></label>
+                            </div>
+                        </div>
+                        <div class="fieldset">
+                            <label v-if="event.action === 'update'" class="flex gap-2 items-center"
+                                ><input
+                                    type="checkbox"
+                                    class="toggle toggle-sm"
+                                    :checked="event.z_index != null"
+                                    @change="optional(index, 'z_index', checked($event), 0)"
+                                />{{ t('graphicsEditor.z_index') }}</label
+                            >
+                            <StepperField
+                                v-if="event.action === 'take' || event.z_index != null"
+                                :model-value="event.z_index ?? 0"
+                                :label="t('graphicsEditor.z_index')"
+                                :hide-label="event.action === 'update'"
+                                :min="-2147483648"
+                                :max="2147483647"
+                                @update:model-value="update(index, { z_index: $event })"
+                            />
+                        </div>
+                        <template v-if="event.action === 'take'">
+                            <RepeatField
+                                :model-value="event.source_repeat ?? 'forever'"
+                                :label="t('graphicsEditor.source_repeat')"
+                                @update:model-value="update(index, { source_repeat: $event })"
+                            />
+                            <SegmentedField
+                                class="sm:col-span-2"
+                                :model-value="event.source_end ?? 'hide'"
+                                :label="t('graphicsEditor.source_end')"
+                                :options="sourceEndOptions"
+                                @update:model-value="update(index, { source_end: $event })"
+                            />
+                            <div class="fieldset sm:col-span-2">
+                                <label class="flex gap-2 items-center">
+                                    <input
+                                        type="checkbox"
+                                        class="toggle toggle-sm"
+                                        :checked="event.high_quality !== false"
+                                        @change="update(index, { high_quality: checked($event) })"
+                                    />
+                                    {{ t('graphicsPage.highQuality') }}
+                                </label>
+                                <p class="text-xs">{{ t('graphicsPage.qualityHelp') }}</p>
+                            </div>
+                            <p class="text-xs text-base-content/70 sm:col-span-2">
+                                {{ t(manual ? 'graphicsPage.repeatHelp' : 'graphicsEditor.repeatHelp') }}
+                            </p>
+                        </template>
+                    </div>
+                </details>
             </div>
         </div>
         <div class="flex flex-wrap gap-2 my-2">
@@ -450,13 +548,13 @@ function source(path: string) {
                 :disabled="events.length >= 256"
                 @click="add"
             >
-                <i class="bi-plus-lg" />{{ t('graphicsEditor.add') }}
+                <i class="bi-plus-lg" aria-hidden="true" />{{ t('graphicsEditor.add') }}
             </button>
             <button v-if="!manual && events && events.length > 1" type="button" class="btn btn-sm" @click="sort">
-                {{ t('graphicsEditor.sort') }}
+                <i class="bi-sort-numeric-down" aria-hidden="true" />{{ t('graphicsEditor.sort') }}
             </button>
             <button v-if="!manual && model != null" type="button" class="btn btn-sm" @click="publish([])">
-                {{ t('graphicsEditor.clear') }}
+                <i class="bi-trash" aria-hidden="true" />{{ t('graphicsEditor.clear') }}
             </button>
         </div>
         <details v-if="model != null" class="text-sm mt-2">

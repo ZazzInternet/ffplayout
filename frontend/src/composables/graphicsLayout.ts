@@ -111,3 +111,103 @@ export function graphicSelectionRect(
     })
     return { compact, left: origin[0], top: origin[1], width: dimensions[0], height: dimensions[1] }
 }
+
+export type GraphicAlign = 'start' | 'center' | 'end'
+export type GraphicAnchor = [GraphicAlign, GraphicAlign]
+export const graphicAligns = ['start', 'center', 'end'] as const
+
+const evenRound = (value: number) => Math.round(value / 2) * 2
+
+/** Safe margin for anchor presets: about 5% of the shorter canvas side, in even pixels. */
+export function graphicSafeMargin(canvas: readonly [number, number], ratio = 0.05): number {
+    const side = Math.min(canvas[0], canvas[1])
+    return Number.isFinite(side) && side > 0 && Number.isFinite(ratio) ? Math.max(0, evenRound(side * ratio)) : 0
+}
+
+function anchorAxis(align: GraphicAlign, size: number, canvas: number, margin: number): number {
+    const free = canvas - size
+    // Graphics filling (or exceeding) the canvas have no room for a margin and stay centred.
+    if (free <= 0 || align === 'center') return evenRound(free / 2)
+    const inset = Math.min(margin, Math.floor(free / 4) * 2)
+    return align === 'start' ? inset : evenRound(free - inset)
+}
+
+/** Place a graphic on one of the nine anchors, keeping the safe margin on outer edges. */
+export function graphicAnchorPosition(
+    anchor: readonly [GraphicAlign, GraphicAlign],
+    size: readonly [number, number],
+    canvas: readonly [number, number],
+    margin = graphicSafeMargin(canvas),
+): [number, number] {
+    if (![...size, ...canvas].every((value) => Number.isFinite(value) && value > 0)) return [0, 0]
+    return [0, 1].map((axis) => anchorAxis(anchor[axis], size[axis], canvas[axis], margin)) as [number, number]
+}
+
+/** Report which anchor preset each axis currently sits on, if any. */
+export function graphicAnchorOf(
+    position: readonly [number, number],
+    size: readonly [number, number],
+    canvas: readonly [number, number],
+    margin = graphicSafeMargin(canvas),
+): [GraphicAlign | undefined, GraphicAlign | undefined] {
+    if (![...size, ...canvas].every((value) => Number.isFinite(value) && value > 0)) return [undefined, undefined]
+    return [0, 1].map((axis) =>
+        // Centre wins when a full-size graphic makes all three presets coincide.
+        (['center', 'start', 'end'] as const).find(
+            (align) => anchorAxis(align, size[axis], canvas[axis], margin) === position[axis],
+        ),
+    ) as [GraphicAlign | undefined, GraphicAlign | undefined]
+}
+
+/** Width of the graphic as a percentage of the canvas width. */
+export function graphicScalePercent(size: readonly [number, number], canvas: readonly [number, number]): number {
+    if (!(size[0] > 0) || !(canvas[0] > 0)) return 0
+    return Math.round((size[0] / canvas[0]) * 1000) / 10
+}
+
+/** Size for a given percentage of the canvas width, keeping the source aspect ratio. */
+export function graphicScaleSize(
+    source: readonly [number, number],
+    canvas: readonly [number, number],
+    percent: number,
+): [number, number] {
+    if (![...source, ...canvas, percent].every((value) => Number.isFinite(value) && value > 0)) return [2, 2]
+    const minimum = Math.max(2 / source[0], 2 / source[1])
+    const maximum = Math.min(8192 / source[0], 8192 / source[1])
+    const scale = Math.min(maximum, Math.max(minimum, (canvas[0] * percent) / 100 / source[0]))
+    return source.map((value) => Math.max(2, Math.min(8192, evenRound(value * scale)))) as [number, number]
+}
+
+/** Scale around the current anchor preset, or around the graphic centre when it is placed freely. */
+export function graphicScaleLayout(
+    position: readonly [number, number],
+    size: readonly [number, number],
+    source: readonly [number, number],
+    canvas: readonly [number, number],
+    percent: number,
+    margin = graphicSafeMargin(canvas),
+): { position: [number, number]; size: [number, number] } {
+    const next = graphicScaleSize(source, canvas, percent)
+    const anchor = graphicAnchorOf(position, size, canvas, margin)
+    return {
+        size: next,
+        position: [0, 1].map((axis) => {
+            const align = anchor[axis]
+            if (align) return anchorAxis(align, next[axis], canvas[axis], margin)
+            const current = Number.isFinite(position[axis]) ? position[axis] : 0
+            return evenRound(current + (size[axis] - next[axis]) / 2)
+        }) as [number, number],
+    }
+}
+
+/** Keep a graphic inside the canvas (the program logo cannot leave the frame). */
+export function graphicContainPosition(
+    position: readonly [number, number],
+    size: readonly [number, number],
+    canvas: readonly [number, number],
+): [number, number] {
+    return [0, 1].map((axis) => {
+        const value = Number.isFinite(position[axis]) ? position[axis] : 0
+        return Math.max(0, Math.min(Math.max(0, canvas[axis] - size[axis]), value))
+    }) as [number, number]
+}

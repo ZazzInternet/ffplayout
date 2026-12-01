@@ -99,7 +99,7 @@ listed authenticated endpoints also enforce the channel assignment where an
 | Method | Endpoint | Access | Description |
 | --- | --- | --- | --- |
 | `GET` | `/api/playout/config/{id}` | `GA, CA, U` | Read the complete `PlayoutConfig`. |
-| `PUT` | `/api/playout/config/{id}` | `GA, CA` | Replace the complete `PlayoutConfig`. Use the response from `GET` as the request shape. The response contains `requires_restart`. Mail, notification, volume, program-logo and graphics-cache changes are runtime-safe; supported ingest policy/name updates and compatible output updates can also apply without restarting. Other changes may require a restart. Scoped `?scope=ingest`, `?scope=logo` and `?scope=graphics_cache` requests retain unrelated fields; see below. |
+| `PUT` | `/api/playout/config/{id}` | `GA, CA` | Replace the complete `PlayoutConfig`. Use the response from `GET` as the request shape. The response contains `requires_restart` and `interrupts_output`: the former says that the running channel has to reload (`POST /api/control/{id}/process` with `reload`) to use the settings, the latter that this reload closes the outputs. Mail, notification, volume, program-logo and graphics-cache changes are runtime-safe; supported ingest policy/name updates and compatible output updates can also apply without restarting. Other changes may require a restart. Scoped `?scope=ingest`, `?scope=logo` and `?scope=graphics_cache` requests retain unrelated fields; see below. |
 | `GET` | `/api/playout/outputs/{id}` | `GA, CA, U` | List configured outputs for the channel. |
 | `POST` | `/api/playout/outputs/{id}/{output}/retry` | `GA, CA` | Request reconnection of a failed output destination. No body; returns `true` when accepted. Returns HTTP 409 when the channel is not running or no failed destination can be retried. Acceptance does not mean reconnection has completed. |
 | `GET` | `/api/playout/codecs/{id}` | `GA, CA, U` | List supported codecs for HLS, RTMP, SRT, UDP, and custom outputs, including compatible hardware encoders and their curated encoder-setting schema. |
@@ -160,7 +160,26 @@ Uncompressed video codecs such as `rawvideo` and lossless audio codecs such as
 | `PUT` | `/api/control/{id}/audio` | `GA, CA` | `{ "volume": 0.0 }`, from `0.0` through `1.5`. |
 | `PUT` | `/api/control/{id}/ingest` | `GA, CA, U` | `{ "listener_id": 1, "session": "<SESSION>", "active": true }`. Select a ready live input; use `active: false` to end the selection. Returns `"Success"` when accepted. |
 | `GET` | `/api/control/{id}/media/current` | `GA, CA, U` | Read the current media and playout state. |
-| `POST` | `/api/control/{id}/process` | `GA, CA, U` | `{ "command": "status" \| "start" \| "stop" \| "restart" }` |
+| `POST` | `/api/control/{id}/process` | `GA, CA, U` | `{ "command": "status" \| "start" \| "stop" \| "restart" \| "pause" \| "resume" \| "reload" }` |
+
+`pause` replaces the schedule with the configured filler (black and silence
+when there is none) while the engine and every output keep running, so the
+receivers of the transmission stay connected. `resume` returns to the schedule
+at the current time. Both are refused with HTTP 409 while the channel is
+stopped, and `pause` also while a live input is on air. A pause survives a
+restart of the engine and ends when the channel is stopped. While paused,
+`back`, `next` and `reset` return
+`{ "operation": "ignored", "reason": "paused" }`, and the playout status
+carries `"paused": true`.
+
+`reload` lets a running channel adopt the saved settings. Changes that only
+steer the schedule (playlist day and length, storage, filler, task and
+processing mode) are adopted by the running play loop: the current clip is
+interrupted and the schedule is read again while the outputs stay open. Changes
+to the program format, subtitles, loudness scope, recording, or to outputs that
+cannot be updated live need a fresh engine; `reload` then behaves like
+`restart`. On a stopped channel `reload` starts it. `restart` always closes
+and reopens the engine with its outputs.
 
 During an active live ingest, `back`, `next`, and `reset` return HTTP 200 with
 `{ "operation": "ignored", "reason": "live_ingest_active" }`. They do not change

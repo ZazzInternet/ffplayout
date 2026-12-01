@@ -36,6 +36,7 @@ dayjs.extend(utc)
 
 import VideoPlayer from '@/components/utils/VideoPlayer.vue'
 import MoqPlayer from '@/components/utils/MoqPlayer.vue'
+import GenericModal from '@/components/utils/GenericModal.vue'
 
 const pageLocation = window.location
 const { t } = useI18n()
@@ -185,65 +186,73 @@ const liveFromPlaylist = computed(
     () => playlistStore.ingestSlot !== null && playlistStore.ingestSlot.listener_id === playlistStore.ingestListenerId,
 )
 
-type PlayerControlButton = {
-    label: string
-    icon: string
-    class: string
-    command: string
-    target: 'process' | 'playout'
-    showRunning?: boolean
+type ProcessCommand = 'start' | 'stop' | 'pause' | 'resume' | 'reload'
+
+const processPending = ref(false)
+const showStopModal = ref(false)
+
+// What the channel sends right now, in the words an operator uses.
+const channelState = computed(() => {
+    if (!playlistStore.playoutIsRunning) return 'off'
+    if (playlistStore.ingestRuns) return 'live'
+
+    return playlistStore.paused ? 'paused' : 'on'
+})
+
+const stateBadge = computed(
+    () =>
+        ({
+            off: { class: 'badge-neutral', dot: 'bg-base-content/40', label: 'control.stateOff' },
+            live: { class: 'badge-error text-white', dot: 'bg-white animate-pulse', label: 'control.stateLive' },
+            paused: { class: 'badge-warning', dot: 'bg-black/70', label: 'control.statePaused' },
+            on: { class: 'badge-success text-black', dot: 'bg-black/70 animate-pulse', label: 'control.stateOn' },
+        })[channelState.value],
+)
+
+// One button starts, pauses and resumes: it always offers the next sensible step.
+const mainAction = computed(() => {
+    if (channelState.value === 'off') {
+        return { command: 'start' as const, icon: 'bi-play-fill', label: 'control.startShort', class: 'btn-success' }
+    }
+
+    if (playlistStore.paused) {
+        return { command: 'resume' as const, icon: 'bi-play-fill', label: 'control.resume', class: 'btn-success' }
+    }
+
+    return { command: 'pause' as const, icon: 'bi-pause-fill', label: 'control.pause', class: 'btn-warning' }
+})
+
+const mainDisabled = computed(
+    () =>
+        !controlsUnlocked.value ||
+        processPending.value ||
+        (mainAction.value.command === 'pause' && playlistStore.ingestRuns),
+)
+const mainTitle = computed(() => {
+    if (!controlsUnlocked.value) return t('control.controlsLocked')
+    if (mainAction.value.command === 'pause') {
+        return t(playlistStore.ingestRuns ? 'control.pauseDisabledLive' : 'control.pauseHelp')
+    }
+
+    return t(mainAction.value.command === 'resume' ? 'control.resumeHelp' : 'control.start')
+})
+
+// The filler of a paused channel and a live input are not part of the playlist.
+const navigationDisabled = computed(
+    () =>
+        !controlsUnlocked.value || !playlistStore.playoutIsRunning || playlistStore.ingestRuns || playlistStore.paused,
+)
+const navigationTitle = (label: string) => {
+    if (!controlsUnlocked.value) return t('control.controlsLocked')
+    if (playlistStore.ingestRuns) return t('control.navigationDisabledLive')
+    if (playlistStore.paused) return t('control.navigationDisabledPaused')
+
+    return t(label)
 }
 
-const playerControlColumns: PlayerControlButton[][] = [
-    [
-        {
-            label: 'control.start',
-            icon: 'bi-play',
-            class: 'text-7xl text-lime-600',
-            command: 'start',
-            target: 'process',
-            showRunning: true,
-        },
-        {
-            label: 'control.last',
-            icon: 'bi-skip-start',
-            class: 'text-7xl text-cyan-600',
-            command: 'back',
-            target: 'playout',
-        },
-    ],
-    [
-        {
-            label: 'control.stop',
-            icon: 'bi-stop',
-            class: 'text-7xl text-red-600',
-            command: 'stop',
-            target: 'process',
-        },
-        {
-            label: 'control.reset',
-            icon: 'bi-arrow-repeat',
-            class: 'text-6xl text-cyan-600',
-            command: 'reset',
-            target: 'playout',
-        },
-    ],
-    [
-        {
-            label: 'control.restart',
-            icon: 'bi-arrow-clockwise',
-            class: 'text-6xl text-yellow-500',
-            command: 'restart',
-            target: 'process',
-        },
-        {
-            label: 'control.next',
-            icon: 'bi-skip-end',
-            class: 'text-7xl text-cyan-600',
-            command: 'next',
-            target: 'playout',
-        },
-    ],
+const navigationButtons = [
+    { command: 'back', icon: 'bi-skip-start-fill', label: 'control.last', short: 'control.lastShort' },
+    { command: 'next', icon: 'bi-skip-end-fill', label: 'control.next', short: 'control.nextShort' },
 ]
 
 // 'http://127.0.0.1:8787/data/event/1?endpoint=playout&uuid=f2f8c29b-712a-48c5-8919-b535d3a05a3a'
@@ -418,6 +427,7 @@ function resetStatus() {
     playlistStore.ingestInputs = []
     playlistStore.ingestSlot = null
     playlistStore.ingestRuns = false
+    playlistStore.paused = false
     playlistStore.ingestListenerId = null
     playlistStore.ingestListenerName = null
     playlistStore.ingestListenerBackend = null
@@ -436,27 +446,41 @@ function updateControlsForStatus(running: boolean) {
     lastReportedRunning.value = running
 }
 
-const controlProcess = throttle(async (state: string) => {
-    if (!controlsUnlocked.value) return
+/**
+ * Start, pause, resume, reload or switch off the channel. Only switching off
+ * and a reload the server cannot do otherwise close the outputs.
+ */
+async function sendProcess(command: ProcessCommand) {
+    if (!controlsUnlocked.value || processPending.value) return
 
-    /*
-        Control playout (start, stop, restart)
-    */
+    processPending.value = true
     const id = configStore.channels[configStore.i]?.id
-    await authFetch(`/api/control/${id}/process`, {
-        method: 'POST',
-        headers: { ...configStore.contentType, ...authStore.authHeader },
-        body: JSON.stringify({ command: state }),
-    })
-        .then(() => {
-            if (state === 'start') {
-                playlistStore.scrollToItem = true
-            }
+
+    try {
+        await authFetch(`/api/control/${id}/process`, {
+            method: 'POST',
+            headers: { ...configStore.contentType, ...authStore.authHeader },
+            body: JSON.stringify({ command }),
         })
-        .catch((e) => {
-            indexStore.msgAlert('error', e.data, 3)
-        })
-}, 2000)
+
+        if (command === 'start') {
+            playlistStore.scrollToItem = true
+        } else if (command === 'pause' || command === 'resume') {
+            // Show the new state at once; the next status event confirms it.
+            playlistStore.paused = command === 'pause'
+        }
+    } catch (e: any) {
+        indexStore.msgAlert('error', e?.data ?? e?.message ?? String(e), 3)
+    } finally {
+        processPending.value = false
+    }
+}
+
+function confirmStop(stop: boolean) {
+    showStopModal.value = false
+
+    if (stop) sendProcess('stop')
+}
 
 const controlPlayout = throttle(async (state: string) => {
     if (!controlsUnlocked.value) return
@@ -467,7 +491,7 @@ const controlPlayout = throttle(async (state: string) => {
         - jump to last clip
         - reset playout state
     */
-    if (playlistStore.ingestRuns) return
+    if (playlistStore.ingestRuns || playlistStore.paused) return
     const id = configStore.channels[configStore.i]?.id
 
     await authFetch<{ operation?: string; reason?: string }>(`/api/control/${id}/playout`, {
@@ -484,16 +508,6 @@ const controlPlayout = throttle(async (state: string) => {
             indexStore.msgAlert('error', e.data, 3)
         })
 }, 1000)
-
-function runControl(button: PlayerControlButton) {
-    if (!controlsUnlocked.value) return
-
-    if (button.target === 'process') {
-        controlProcess(button.command)
-    } else {
-        controlPlayout(button.command)
-    }
-}
 </script>
 <template>
     <div class="w-full">
@@ -503,7 +517,13 @@ function runControl(button: PlayerControlButton) {
             <div class="order-1 col-span-2 md:col-span-1 p-1">
                 <div
                     class="relative bg-base-100 w-full h-full rounded-sm shadow-sm flex items-center p-2 transition-shadow"
-                    :class="playlistStore.ingestRuns && 'ring-2 ring-error'"
+                    :class="
+                        playlistStore.ingestRuns
+                            ? 'ring-2 ring-error'
+                            : playlistStore.paused
+                              ? 'ring-2 ring-warning'
+                              : ''
+                    "
                 >
                     <div
                         v-if="playlistStore.ingestRuns"
@@ -517,6 +537,19 @@ function runControl(button: PlayerControlButton) {
                         <span class="max-w-full truncate rounded bg-black/70 px-2 py-0.5 text-xs text-white">
                             {{ liveSourceName }} ·
                             {{ t(liveFromPlaylist ? 'ingest.inPlaylistSlot' : 'ingest.overridingPlaylist') }}
+                        </span>
+                    </div>
+                    <div
+                        v-else-if="playlistStore.paused"
+                        class="pointer-events-none absolute left-4 top-4 z-10 flex max-w-[calc(100%-2rem)] flex-col items-start gap-1"
+                        role="status"
+                    >
+                        <span class="badge badge-warning gap-1.5 font-bold shadow">
+                            <i class="bi-pause-fill" aria-hidden="true" />
+                            {{ t('control.statePaused') }}
+                        </span>
+                        <span class="max-w-full truncate rounded bg-black/70 px-2 py-0.5 text-xs text-white">
+                            {{ t('control.pausedHint') }}
                         </span>
                     </div>
                     <div class="w-full aspect-video">
@@ -576,6 +609,16 @@ function runControl(button: PlayerControlButton) {
                                     aria-hidden="true"
                                 />
                                 <span class="truncate">{{ activeIngestLabel }}</span>
+                            </div>
+                            <div
+                                v-else-if="playlistStore.paused"
+                                class="flex flex-1 items-center gap-2 font-bold content-center leading-5 min-w-0"
+                                :title="t('control.pausedHint')"
+                            >
+                                <i class="bi-pause-circle-fill shrink-0 text-warning" aria-hidden="true" />
+                                <span class="truncate">
+                                    {{ t('control.statePaused') }} · {{ t('control.pausedHint') }}
+                                </span>
                             </div>
                             <div
                                 v-else
@@ -673,68 +716,113 @@ function runControl(button: PlayerControlButton) {
             </div>
 
             <div class="order-3 xl:order-4 p-1">
-                <div class="bg-base-100 h-full flex flex-col justify-center rounded-sm shadow">
-                    <div class="w-full flex-1 min-h-0 grid grid-cols-3">
-                        <div
-                            v-for="(column, columnIndex) in playerControlColumns"
-                            :key="columnIndex"
-                            class="text-center h-full"
+                <div class="bg-base-100 h-full flex flex-col rounded-sm shadow">
+                    <div class="flex items-center gap-2 px-2 pt-2">
+                        <span class="badge gap-1.5 font-bold" :class="stateBadge.class" role="status">
+                            <span class="size-2 shrink-0 rounded-full" :class="stateBadge.dot" aria-hidden="true" />
+                            {{ t(stateBadge.label) }}
+                        </span>
+                        <span class="flex-1" />
+                        <button
+                            type="button"
+                            class="btn btn-xs shrink-0 gap-1"
+                            :class="controlsUnlocked ? 'btn-ghost text-warning' : 'btn-outline'"
+                            :title="t(controlsUnlocked ? 'control.lockControls' : 'control.unlockControls')"
+                            :aria-pressed="controlsUnlocked"
+                            @click="controlsUnlocked = !controlsUnlocked"
                         >
-                            <div
-                                v-for="button in column"
-                                :key="button.command"
-                                class="w-full h-1/2 p-2"
-                                :title="
-                                    !controlsUnlocked
-                                        ? t('control.controlsLocked')
-                                        : button.target === 'playout' && playlistStore.ingestRuns
-                                          ? t('control.navigationDisabledLive')
-                                          : t(button.label)
-                                "
-                            >
-                                <button
-                                    :aria-label="t(button.label)"
-                                    :disabled="
-                                        !controlsUnlocked || (button.target === 'playout' && playlistStore.ingestRuns)
-                                    "
-                                    class="btn btn-primary h-full w-full"
-                                    :class="[
-                                        button.class,
-                                        button.showRunning &&
-                                            playlistStore.playoutIsRunning &&
-                                            'shadow-glow shadow-lime-600',
-                                    ]"
-                                    @click="runControl(button)"
-                                >
-                                    <i
-                                        :class="[
-                                            button.icon,
-                                            (!controlsUnlocked ||
-                                                (button.target === 'playout' && playlistStore.ingestRuns)) &&
-                                                'opacity-40',
-                                        ]"
-                                    />
-                                </button>
-                            </div>
-                        </div>
+                            <i :class="controlsUnlocked ? 'bi-unlock-fill' : 'bi-lock-fill'" aria-hidden="true" />
+                            {{ t(controlsUnlocked ? 'control.lockShort' : 'control.unlockShort') }}
+                        </button>
                     </div>
-                    <div class="w-full px-2 pb-2" :title="!controlsUnlocked ? t('control.controlsLocked') : undefined">
-                        <div class="flex items-center gap-2">
+                    <div class="grid min-h-0 w-full flex-1 grid-cols-[1fr_1.5fr_1fr] gap-2 p-2">
+                        <div :title="navigationTitle(navigationButtons[0]!.label)">
                             <button
                                 type="button"
-                                class="btn btn-ghost btn-xs shrink-0 flex items-center justify-center px-1 text-base"
-                                :class="controlsUnlocked && 'text-warning'"
-                                :title="t(controlsUnlocked ? 'control.lockControls' : 'control.unlockControls')"
-                                :aria-label="t(controlsUnlocked ? 'control.lockControls' : 'control.unlockControls')"
-                                :aria-pressed="controlsUnlocked"
-                                @click="controlsUnlocked = !controlsUnlocked"
+                                class="btn h-full min-h-16 w-full flex-col gap-0.5 px-1"
+                                :aria-label="t(navigationButtons[0]!.label)"
+                                :disabled="navigationDisabled"
+                                @click="controlPlayout('back')"
                             >
                                 <i
-                                    class="block leading-none before:align-baseline"
-                                    :class="controlsUnlocked ? 'bi-unlock' : 'bi-lock'"
+                                    class="text-3xl leading-none"
+                                    :class="navigationButtons[0]!.icon"
                                     aria-hidden="true"
                                 />
+                                <span class="text-xs font-normal">{{ t(navigationButtons[0]!.short) }}</span>
                             </button>
+                        </div>
+                        <div :title="mainTitle">
+                            <button
+                                type="button"
+                                class="btn h-full min-h-16 w-full flex-col gap-0.5 px-1"
+                                :class="[mainAction.class, channelState === 'paused' && 'animate-pulse']"
+                                :disabled="mainDisabled"
+                                @click="sendProcess(mainAction.command)"
+                            >
+                                <span v-if="processPending" class="loading loading-spinner" aria-hidden="true" />
+                                <i v-else class="text-5xl leading-none" :class="mainAction.icon" aria-hidden="true" />
+                                <span class="text-sm font-bold">{{ t(mainAction.label) }}</span>
+                            </button>
+                        </div>
+                        <div :title="navigationTitle(navigationButtons[1]!.label)">
+                            <button
+                                type="button"
+                                class="btn h-full min-h-16 w-full flex-col gap-0.5 px-1"
+                                :aria-label="t(navigationButtons[1]!.label)"
+                                :disabled="navigationDisabled"
+                                @click="controlPlayout('next')"
+                            >
+                                <i
+                                    class="text-3xl leading-none"
+                                    :class="navigationButtons[1]!.icon"
+                                    aria-hidden="true"
+                                />
+                                <span class="text-xs font-normal">{{ t(navigationButtons[1]!.short) }}</span>
+                            </button>
+                        </div>
+                    </div>
+                    <div class="grid w-full grid-cols-3 gap-2 px-2 pb-2">
+                        <div :title="navigationTitle('control.reset')">
+                            <button
+                                type="button"
+                                class="btn btn-sm w-full gap-1 px-1"
+                                :disabled="navigationDisabled"
+                                @click="controlPlayout('reset')"
+                            >
+                                <i class="bi-arrow-repeat" aria-hidden="true" />
+                                <span class="truncate">{{ t('control.resetShort') }}</span>
+                            </button>
+                        </div>
+                        <div :title="controlsUnlocked ? t('control.reloadHelp') : t('control.controlsLocked')">
+                            <button
+                                type="button"
+                                class="btn btn-sm w-full gap-1 px-1"
+                                :disabled="!controlsUnlocked || processPending || !playlistStore.playoutIsRunning"
+                                @click="sendProcess('reload')"
+                            >
+                                <i class="bi-arrow-clockwise" aria-hidden="true" />
+                                <span class="truncate">{{ t('control.reload') }}</span>
+                            </button>
+                        </div>
+                        <div :title="controlsUnlocked ? t('control.stop') : t('control.controlsLocked')">
+                            <button
+                                type="button"
+                                class="btn btn-sm btn-outline btn-error w-full gap-1 px-1"
+                                :disabled="!controlsUnlocked || processPending || !playlistStore.playoutIsRunning"
+                                @click="showStopModal = true"
+                            >
+                                <i class="bi-power" aria-hidden="true" />
+                                <span class="truncate">{{ t('control.stopShort') }}</span>
+                            </button>
+                        </div>
+                    </div>
+                    <div
+                        v-if="extendTarget || liveInputs.length"
+                        class="w-full px-2 pb-2"
+                        :title="!controlsUnlocked ? t('control.controlsLocked') : undefined"
+                    >
+                        <div class="flex items-center gap-2">
                             <div
                                 v-if="extendTarget"
                                 class="flex shrink-0 items-center gap-1"
@@ -804,5 +892,12 @@ function runControl(button: PlayerControlButton) {
                 </div>
             </div>
         </div>
+
+        <GenericModal
+            :show="showStopModal"
+            :title="t('control.stopConfirmTitle')"
+            :text="t('control.stopConfirmText')"
+            :modal-action="confirmStop"
+        />
     </div>
 </template>

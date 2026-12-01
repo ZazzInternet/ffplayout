@@ -35,6 +35,7 @@ use crate::{
         },
         ingest::{IngestSlot, validity_now},
         output::{logo_config, player},
+        restart::requires_engine_restart,
         utils::Media,
         web::WebSources,
     },
@@ -165,6 +166,10 @@ pub struct ChannelManager {
     pub(crate) manual_state: Arc<ManualState>,
     pub(crate) manual_jobs: Arc<tokio::sync::Semaphore>,
     pub playback_control: Arc<Mutex<PlaybackControl>>,
+    /// The operator paused the channel: the filler replaces the schedule.
+    hold: Arc<AtomicBool>,
+    /// The play loop adopts the saved settings before its next clip.
+    reload: Arc<AtomicBool>,
     pub(crate) web: WebSources,
     pub(crate) ingest_slot: IngestSlot,
     pub shutdown: CancellationToken,
@@ -287,6 +292,8 @@ impl ChannelManager {
             manual_state: Arc::new(ManualState::default()),
             manual_jobs: Arc::new(tokio::sync::Semaphore::new(2)),
             playback_control: Arc::new(Mutex::new(PlaybackControl::default())),
+            hold: Arc::new(AtomicBool::new(false)),
+            reload: Arc::new(AtomicBool::new(false)),
             web: WebSources::default(),
             ingest_slot: IngestSlot::default(),
             shutdown,
@@ -525,6 +532,115 @@ impl ChannelManager {
             .unwrap_or_else(PoisonError::into_inner)
             .get(&id)
             .cloned()
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.hold.load(Ordering::SeqCst)
+    }
+
+    /// Replace the schedule with the filler while the outputs keep running.
+    ///
+    /// The request and the interruption of the current clip change under the
+    /// control lock, which the play loop takes before it reads the request.
+    /// An interruption therefore always belongs to the clip it was meant for.
+    pub async fn pause(&self) -> Result<(), ServiceError> {
+        let control = self.playback_control.lock().await;
+
+        if !self.is_alive.load(Ordering::SeqCst) {
+            return Err(ServiceError::Conflict("channel is not running".into()));
+        }
+
+        if control.live_active() {
+            return Err(ServiceError::Conflict(
+                "a live input is on air; end it before pausing".into(),
+            ));
+        }
+
+        if !self.hold.swap(true, Ordering::SeqCst) {
+            control.skip_current();
+        }
+
+        Ok(())
+    }
+
+    /// Return from the filler to the schedule at the current time.
+    pub async fn resume(&self) {
+        let control = self.playback_control.lock().await;
+
+        if self.hold.swap(false, Ordering::SeqCst) && self.is_alive.load(Ordering::SeqCst) {
+            control.skip_current();
+        }
+    }
+
+    /// Let the running play loop adopt the saved settings.
+    pub async fn request_reload(&self) {
+        let control = self.playback_control.lock().await;
+
+        self.reload.store(true, Ordering::SeqCst);
+        control.skip_current();
+    }
+
+    /// Consume a reload request before the next clip starts.
+    pub(crate) async fn take_reload(&self) -> bool {
+        let control = self.playback_control.lock().await;
+        let requested = self.reload.swap(false, Ordering::SeqCst);
+
+        if requested {
+            control.clear_skip_current();
+        }
+
+        requested
+    }
+
+    /// Whether the play loop has to show the filler instead of its next clip.
+    pub(crate) async fn enter_hold(&self) -> bool {
+        let control = self.playback_control.lock().await;
+        let paused = self.is_paused();
+
+        if paused {
+            control.clear_skip_current();
+        }
+
+        paused
+    }
+
+    /// Whether the pause has ended and the schedule continues.
+    pub(crate) async fn leave_hold(&self) -> bool {
+        let control = self.playback_control.lock().await;
+        let resumed = !self.is_paused();
+
+        if resumed {
+            control.clear_skip_current();
+        }
+
+        resumed
+    }
+
+    /// Whether the running outputs already use the outputs of `config`.
+    pub(crate) fn outputs_applied(&self, config: &PlayoutConfig) -> bool {
+        let applied = self
+            .live_output_config
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+
+        applied.as_ref().is_some_and(|applied| {
+            serde_json::to_value((&applied.output, &applied.outputs)).ok()
+                == serde_json::to_value((&config.output, &config.outputs)).ok()
+        })
+    }
+
+    /// Whether adopting the saved settings closes the outputs.
+    ///
+    /// Without a running engine there is nothing to keep open.
+    pub async fn reload_interrupts_outputs(&self) -> bool {
+        let Some(running) = self.running_config() else {
+            return true;
+        };
+
+        let saved = self.config.read().await;
+
+        requires_engine_restart(&running, &saved)
+            || (!self.output_status.supports_live_updates() && !self.outputs_applied(&saved))
     }
 
     pub async fn start(&self) -> Result<(), ServiceError> {
@@ -840,6 +956,8 @@ impl ChannelManager {
             };
 
             self.stop_dev_metrics_snapshot().await;
+            // A channel that is switched off starts with its schedule again.
+            self.hold.store(false, Ordering::SeqCst);
         } else {
             debug!(target: Target::All.as_str(), channel = channel_id; "Stop all child processes from channel: <span class=\"log-number\">{channel_id}</span>");
         }
@@ -1166,6 +1284,159 @@ mod tests {
                 tokio::fs::remove_dir_all(root).await.unwrap();
             }
         }
+    }
+
+    /// A channel that plays black from a missing playlist into a discarded output.
+    async fn start_discarding_channel() -> (ChannelManager, sqlx::SqlitePool) {
+        let (manager, pool) = channel_manager().await;
+
+        {
+            let mut config = manager.config.write().await;
+
+            config.processing.mode = ProcessMode::Playlist;
+            config.processing.add_logo = false;
+            config.output.mode = OutputMode::Stream;
+            config.output.discard = true;
+            config.outputs.clear();
+            config.ingest.listeners.clear();
+        }
+
+        manager.channel.lock().await.active = true;
+        manager.start().await.unwrap();
+        // The play loop only runs once the engine and its control are in place.
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while manager.current_media.lock().await.is_none() {
+                sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the channel must start playing");
+
+        (manager, pool)
+    }
+
+    async fn wait_for(mut reached: impl FnMut() -> bool, what: &str) {
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while !reached() {
+                sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("timed out waiting for {what}"));
+    }
+
+    async fn on_filler(manager: &ChannelManager) -> bool {
+        manager
+            .current_media
+            .lock()
+            .await
+            .as_ref()
+            .is_some_and(|media| media.is_placeholder)
+    }
+
+    #[tokio::test]
+    async fn pause_shows_the_filler_and_resume_returns_without_a_new_engine() {
+        let (manager, pool) = start_discarding_channel().await;
+        let root = manager.storage.root.read().await.clone();
+        let engine = manager.running_config().unwrap();
+        // The engine drops its control, and with it this subscription, when it closes.
+        let mut engine_alive = manager
+            .playback_control
+            .lock()
+            .await
+            .subscribe_live_status();
+
+        manager.pause().await.unwrap();
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while !on_filler(&manager).await {
+                sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("a paused channel must switch to the filler");
+
+        assert_eq!(
+            crate::player::utils::get_data_map(&manager).await["paused"],
+            true
+        );
+        assert_eq!(
+            crate::utils::control::control_state(
+                &pool,
+                &manager,
+                &crate::utils::control::PlayerCtl::Next
+            )
+            .await
+            .unwrap()["reason"],
+            "paused"
+        );
+
+        manager.resume().await;
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while on_filler(&manager).await {
+                sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("a resumed channel must return to its schedule");
+
+        assert!(manager.is_alive.load(Ordering::SeqCst));
+        assert!(Arc::ptr_eq(&engine, &manager.running_config().unwrap()));
+        assert_eq!(
+            engine_alive.try_recv().unwrap_err(),
+            tokio::sync::mpsc::error::TryRecvError::Empty,
+            "pause and resume must keep the engine and its outputs open"
+        );
+
+        manager.pause().await.unwrap();
+        manager.stop_all(true).await;
+        manager.stop_supervisor().await;
+
+        assert!(!manager.is_paused(), "switching off ends the pause");
+        assert!(manager.pause().await.is_err());
+        pool.close().await;
+        tokio::fs::remove_dir_all(root).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn reload_adopts_schedule_settings_without_a_new_engine() {
+        let (manager, pool) = start_discarding_channel().await;
+        let root = manager.storage.root.read().await.clone();
+        let engine = manager.running_config().unwrap();
+        let mut engine_alive = manager
+            .playback_control
+            .lock()
+            .await
+            .subscribe_live_status();
+
+        manager.config.write().await.playlist.infinit = !engine.playlist.infinit;
+
+        assert!(!manager.reload_interrupts_outputs().await);
+
+        manager.request_reload().await;
+        wait_for(
+            || {
+                manager
+                    .running_config()
+                    .is_some_and(|running| running.playlist.infinit != engine.playlist.infinit)
+            },
+            "the play loop to adopt the saved settings",
+        )
+        .await;
+
+        assert_eq!(
+            engine_alive.try_recv().unwrap_err(),
+            tokio::sync::mpsc::error::TryRecvError::Empty,
+            "a schedule reload must keep the engine and its outputs open"
+        );
+
+        manager.config.write().await.processing.vtt_enable = !engine.processing.vtt_enable;
+
+        assert!(manager.reload_interrupts_outputs().await);
+
+        manager.stop_all(true).await;
+        manager.stop_supervisor().await;
+        pool.close().await;
+        tokio::fs::remove_dir_all(root).await.unwrap();
     }
 
     #[tokio::test]
