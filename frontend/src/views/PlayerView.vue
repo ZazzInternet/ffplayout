@@ -552,6 +552,25 @@ async function savePlaylist(save: boolean) {
     }
 }
 
+// Everything the playlist can show is added from one menu.
+const addOptions = [
+    {
+        icon: 'bi-file-earmark-play',
+        label: 'player.addFile',
+        help: 'player.addFileHelp',
+        open: () => (showSourceModal.value = true),
+    },
+    { icon: 'bi-globe2', label: 'player.addWeb', help: 'player.addWebHelp', open: openWebModal },
+    { icon: 'bi-broadcast', label: 'player.addIngest', help: 'player.addIngestHelp', open: openIngestModal },
+]
+
+function pickAdd(open: () => unknown) {
+    // The menu stays open while its button has the focus.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+
+    open()
+}
+
 const saving = ref(false)
 
 async function saveCurrent() {
@@ -646,7 +665,7 @@ async function deletePlaylist(del: boolean) {
                     class="relative h-full bg-base-300! rounded-s"
                     min-size="0"
                     max-size="80"
-                    size="20"
+                    size="24"
                 >
                     <MediaBrowser :preview="previewBrowserFile" />
                 </Pane>
@@ -663,35 +682,30 @@ async function deletePlaylist(del: boolean) {
             v-if="configStore.playout.processing.mode === 'playlist'"
             class="flex min-h-16 flex-wrap items-center gap-2 p-3"
         >
-            <div class="join">
-                <button
-                    class="btn btn-sm join-item"
-                    :title="t('player.remote')"
-                    :aria-label="t('player.remote')"
-                    @click="showSourceModal = true"
-                >
+            <!-- One entry point for everything that can be added; it opens on hover, focus and click. -->
+            <div class="dropdown dropdown-top dropdown-hover">
+                <button type="button" tabindex="0" class="btn btn-sm btn-primary" aria-haspopup="menu">
                     <i class="bi-plus-lg" aria-hidden="true" />
-                    <span class="hidden lg:inline">{{ t('player.addSource') }}</span>
+                    {{ t('player.add') }}
+                    <i class="bi-chevron-up text-xs" aria-hidden="true" />
                 </button>
-                <!-- Web pages and live inputs are dragged from the media list where there is one. -->
-                <template v-if="width <= 739">
-                    <button
-                        class="btn btn-sm join-item"
-                        :title="t('web.addToPlaylist')"
-                        :aria-label="t('web.addToPlaylist')"
-                        @click="openWebModal"
-                    >
-                        <i class="bi-globe" aria-hidden="true" />
-                    </button>
-                    <button
-                        class="btn btn-sm join-item"
-                        :title="t('ingest.addToPlaylist')"
-                        :aria-label="t('ingest.addToPlaylist')"
-                        @click="openIngestModal"
-                    >
-                        <i class="bi-broadcast" aria-hidden="true" />
-                    </button>
-                </template>
+                <ul
+                    tabindex="-1"
+                    role="menu"
+                    class="dropdown-content menu z-20 w-72 rounded-box border border-base-content/20 bg-base-100 p-2 shadow-xl"
+                >
+                    <li v-for="option in addOptions" :key="option.label" role="none">
+                        <button type="button" role="menuitem" class="items-start gap-3" @click="pickAdd(option.open)">
+                            <i class="mt-0.5 text-lg" :class="option.icon" aria-hidden="true" />
+                            <span class="flex min-w-0 flex-col text-left">
+                                <span class="font-bold">{{ t(option.label) }}</span>
+                                <span class="text-xs whitespace-normal text-base-content/70">
+                                    {{ t(option.help) }}
+                                </span>
+                            </span>
+                        </button>
+                    </li>
+                </ul>
             </div>
             <div class="join">
                 <button
