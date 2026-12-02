@@ -294,6 +294,10 @@ pub struct PathsObj {
     #[serde(default)]
     shuffle: bool,
     template: Option<Template>,
+    /// Seconds a generated prepared playlist should last. Without it, every
+    /// file of the chosen folders plays once.
+    #[serde(default)]
+    length: Option<f64>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]

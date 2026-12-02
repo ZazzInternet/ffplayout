@@ -8,6 +8,7 @@ import {
     endOfDay,
     entryProblem,
     entryState,
+    firstOccurrence,
     formatLength,
     isoWeekday,
     monthDays,
@@ -117,4 +118,13 @@ test('lengths are written with days when they are long', () => {
     assert.equal(formatLength(0), '00:00:00')
     assert.equal(formatLength(3725.4), '01:02:05')
     assert.equal(formatLength(86400 + 9000), '1d 02:30')
+})
+
+test('a weekly entry first airs on its first chosen weekday', () => {
+    // 2026-12-02 is a Wednesday.
+    assert.equal(firstOccurrence(entry('2026-12-02T14:00:00', '2026-12-02T17:00:00')), '2026-12-02T14:00:00')
+    assert.equal(firstOccurrence(entry('2026-12-02T14:00:00', '2026-12-02T17:00:00', [6, 7])), '2026-12-05T14:00:00')
+    assert.equal(firstOccurrence(entry('2026-12-02T14:00:00', '2026-12-02T17:00:00', [3])), '2026-12-02T14:00:00')
+    // The repetition ends before the first Saturday.
+    assert.equal(firstOccurrence(entry('2026-12-02T14:00:00', '2026-12-02T17:00:00', [6], '2026-12-04')), undefined)
 })

@@ -33,9 +33,32 @@ at its end:
   asked again, which normally brings the default playlist back before the
   entry ends.
 
-One playlist of a channel can be the **default**. Saving a playlist that is on
-air does not interrupt it: the clip that is playing finishes, and the stored
-clips follow.
+One playlist of a channel can be the **default** (the star in the list). The
+default fills every time nothing is scheduled, so it always loops and cannot
+be scheduled itself; making a playlist the default removes its calendar
+entries after a confirmation. An empty default counts as none: the filler
+plays.
+
+Name, colour and repetition are changed in the header of the editor and apply
+at once. Saving the clips of a playlist that is on air does not interrupt it:
+the clip that is playing finishes, and the stored clips follow.
+
+### Clips
+
+The clip dialog offers what the kind of source uses on air:
+
+- **Files**: in and out point, the file length for reference, a separate
+  audio file, graphics and splitting into parts.
+- **Web pages** and **live stream addresses**: only the time on air; live
+  streams start where they are live.
+- **Live inputs**: the time reserved for the input; graphics and a separate
+  audio file are not applied to a live input.
+
+**Generate** fills the playlist from folders or from a template. Without a
+total length every file of the chosen folders plays once; with one, the files
+repeat until it is filled. A prepared playlist is not bound to a day, so the
+generator never pads with filler. The generated clips go to the end of the
+playlist or replace it.
 
 ### Calendar entries
 
@@ -54,7 +77,11 @@ An entry puts one playlist on air from a start until an end.
     at the end of the clip that is playing.
 
 All times are wall-clock times of the **channel timezone**: 14:00 is 14:00 for
-the channel, whatever timezone the browser is in.
+the channel, whatever timezone the browser is in. The timezone is shown on the
+channel cards, under the player clock, in the calendar and in the log view, and
+the interface says so when the channel clock differs from the browser. New
+channels and the first channel of a new installation start with the timezone
+of the browser.
 
 Changes take effect right away. An entry that starts now, or the removal of
 the entry on air, changes the programme within a second (or at the end of the
@@ -78,6 +105,13 @@ therefore stays as it was. The daily files stay on disk untouched.
 
 A channel whose **playlists** path is a single `.json` file or a remote address
 is a fixed setup: it keeps playing exactly that, without library and calendar.
+
+### Programme
+
+`GET /api/program/{channel}` lists the clips the calendar puts on air in a time
+span, following the playout as described above. The position of the default
+playlist before the span is not stored, so the listing starts it at its first
+clip. Entries that wait for the clip on air are shown at their set times.
 
 ### API
 

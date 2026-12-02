@@ -86,9 +86,10 @@ impl Calendar {
         Self {
             timezone,
             entries,
+            // An empty default has nothing to play: the filler plays instead.
             default_playlist: playlists
                 .iter()
-                .find(|playlist| playlist.is_default)
+                .find(|playlist| playlist.is_default && !playlist.program.is_empty())
                 .map(|playlist| playlist.id),
             playlists: playlists
                 .iter()
@@ -547,6 +548,18 @@ mod tests {
         assert_eq!(segments[1].start, at("2026-12-02T14:00:00"));
         assert_eq!(segments[1].end, at("2026-12-02T17:00:00"));
         assert_eq!(segments[2].end, day.1);
+
+        let mut empty_default = playlist(1, true, 600.0, true);
+
+        empty_default.program = Json(vec![]);
+
+        let with_empty_default = Calendar::new(
+            zone(),
+            &[empty_default, playlist(2, true, 600.0, false)],
+            entries.clone(),
+        );
+
+        assert_eq!(kinds(&with_empty_default)[0], (SegmentKind::Filler, None));
 
         let without_default = Calendar::new(zone(), &[playlist(2, true, 600.0, false)], entries);
 

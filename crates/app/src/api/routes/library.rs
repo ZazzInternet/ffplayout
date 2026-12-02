@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::{
     api::{
-        routes::{AuthUser, PathsObj, ensure_any_authority, playlist::generate_for_date},
+        routes::{AuthUser, PathsObj, ensure_any_authority, playlist::generator_channel},
         state::AppState,
     },
     db::models::{PlaylistSummary, Role, ScheduleEntry, StoredPlaylist},
@@ -22,14 +22,14 @@ use crate::{
     },
     utils::{
         errors::ServiceError,
+        generator::program_generator,
         library::{self, Timeline},
-        playlist::delete_playlist,
+        playlist::resolve_template_paths,
     },
 };
 
-/// The generator and the import write the playlist file of a day. For a
-/// prepared playlist they write this day, which is never on air, and the
-/// file is removed again.
+/// The import writes the playlist file of a day. For a prepared playlist it
+/// writes a temporary file that is removed again, under this date.
 const DRAFT_DATE: &str = "1970-01-01";
 
 /// Everyone who may edit the playlist of a channel may prepare playlists
@@ -189,10 +189,13 @@ pub async fn set_default_library_playlist(
 /// **Generate clips for a playlist** from folders or from a template
 ///
 /// The answer is not stored; it fills the playlist that is being edited.
+/// Without `length` (seconds) every file of the folders plays once; with it,
+/// the files repeat until it is filled. Nothing is padded with filler.
 ///
 /// ```BASH
 /// curl -X POST http://127.0.0.1:8787/api/library/1/generate -H 'Content-Type: application/json' \
-/// -d '{ "paths": ["folder/1", "folder/2"], "shuffle": true }' -H 'Authorization: Bearer <TOKEN>'
+/// -d '{ "paths": ["folder/1", "folder/2"], "shuffle": true, "length": 3600 }' \
+/// -H 'Authorization: Bearer <TOKEN>'
 /// ```
 pub async fn generate_library_program(
     State(state): State<AppState>,
@@ -202,16 +205,14 @@ pub async fn generate_library_program(
     Json(obj): Json<PathsObj>,
 ) -> Result<Json<Vec<Media>>, ServiceError> {
     let manager = channel(&state, id, &user, &details).await?;
-    let config = manager.config.read().await.clone();
+    let shuffle = obj.template.is_none().then_some(obj.shuffle);
+    let generator = generator_channel(&manager, &obj, Vec::new()).await?;
 
-    // The generator skips a day whose file exists.
-    delete_playlist(&config, DRAFT_DATE).await?;
+    resolve_template_paths(&generator).await?;
 
-    let generated = generate_for_date(manager, DRAFT_DATE, obj).await;
-
-    delete_playlist(&config, DRAFT_DATE).await?;
-
-    Ok(Json(generated?.program))
+    Ok(Json(
+        program_generator(&generator, shuffle, obj.length).await,
+    ))
 }
 
 /// **Read clips for a playlist** from a text or m3u file

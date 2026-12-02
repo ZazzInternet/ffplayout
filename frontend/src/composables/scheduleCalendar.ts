@@ -208,3 +208,24 @@ export function weekdayName(weekday: number, locale: string, width: 'short' | 'l
     // 2024-01-01 was a Monday.
     return formatWall(`2024-01-0${weekday}T12:00:00`, locale, { weekday: width })
 }
+
+/**
+ * Start of the first time span an entry is on air. A weekly entry starts on
+ * the first chosen weekday on or after its start date, which need not be the
+ * start date itself. Undefined when the repetition ends before any such day.
+ */
+export function firstOccurrence(entry: Omit<ScheduleEntry, 'id'>): string | undefined {
+    const start = wall(entry.start_at)
+
+    if (!start.isValid()) return undefined
+    if (entry.weekdays.length === 0) return entry.start_at
+
+    for (let offset = 0; offset < 7; offset++) {
+        const day = start.add(offset, 'day').format(DAY)
+
+        if (entry.repeat_until && day > entry.repeat_until) return undefined
+        if (entry.weekdays.includes(isoWeekday(day))) return `${day}T${start.format('HH:mm:ss')}`
+    }
+
+    return undefined
+}

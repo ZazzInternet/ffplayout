@@ -57,8 +57,10 @@ pub async fn update_stored_playlist(
     id: i32,
     playlist: StoredPlaylist,
 ) -> Result<Option<StoredPlaylist>, ProcessError> {
+    // The default playlist always loops: it fills the time nothing is scheduled.
     const QUERY: &str = "UPDATE playlists
-        SET name = $1, color = $2, looped = $3, program = $4, revision = revision + 1
+        SET name = $1, color = $2, looped = CASE WHEN is_default = 1 THEN 1 ELSE $3 END,
+            program = $4, revision = revision + 1
         WHERE id = $5 AND channel_id = $6 RETURNING *";
 
     Ok(sqlx::query_as(QUERY)
@@ -89,13 +91,19 @@ pub async fn delete_stored_playlist(
 
 /// Makes `id` the default playlist of the channel, or leaves the channel
 /// without one. Returns whether the requested playlist exists.
+///
+/// The default plays whenever nothing is scheduled, so it loops and has no
+/// calendar entries of its own: they are removed with this change.
 pub async fn set_default_playlist(
     pool: &SqlitePool,
     channel_id: i32,
     id: Option<i32>,
 ) -> Result<bool, ProcessError> {
     const CLEAR: &str = "UPDATE playlists SET is_default = 0 WHERE channel_id = $1";
-    const SET: &str = "UPDATE playlists SET is_default = 1 WHERE channel_id = $1 AND id = $2";
+    const SET: &str = "UPDATE playlists SET is_default = 1, looped = 1
+        WHERE channel_id = $1 AND id = $2";
+    const UNSCHEDULE: &str =
+        "DELETE FROM playlist_schedule WHERE channel_id = $1 AND playlist_id = $2";
 
     let mut transaction = pool.begin().await?;
 
@@ -115,6 +123,12 @@ pub async fn set_default_playlist(
             // Dropping the transaction keeps the previous default.
             return Ok(false);
         }
+
+        sqlx::query(UNSCHEDULE)
+            .bind(channel_id)
+            .bind(id)
+            .execute(&mut *transaction)
+            .await?;
     }
 
     transaction.commit().await?;
@@ -299,6 +313,25 @@ mod tests {
             defaults
         };
 
+        let once = StoredPlaylist {
+            looped: false,
+            ..playlist("B")
+        };
+        let second = update_stored_playlist(&pool, 1, second.id, once)
+            .await
+            .unwrap()
+            .unwrap();
+        let entry = ScheduleEntry {
+            channel_id: 1,
+            playlist_id: second.id,
+            start_at: "2026-12-24T00:00:00".to_string(),
+            end_at: "2026-12-26T00:00:00".to_string(),
+            ..ScheduleEntry::default()
+        };
+
+        insert_schedule_entry(&pool, entry).await.unwrap().unwrap();
+
+        assert!(!second.looped);
         assert!(
             set_default_playlist(&pool, 1, Some(first.id))
                 .await
@@ -312,6 +345,26 @@ mod tests {
         assert_eq!(
             default_id(select_stored_playlists(&pool, 1).await.unwrap()),
             vec![second.id]
+        );
+
+        // The new default loops, keeps looping and lost its calendar entries.
+        let stored = select_stored_playlist(&pool, 1, second.id)
+            .await
+            .unwrap()
+            .unwrap();
+        let still_once = StoredPlaylist {
+            looped: false,
+            ..playlist("B")
+        };
+
+        assert!(stored.looped);
+        assert!(select_schedule(&pool, 1).await.unwrap().is_empty());
+        assert!(
+            update_stored_playlist(&pool, 1, second.id, still_once)
+                .await
+                .unwrap()
+                .unwrap()
+                .looped
         );
 
         // An unknown playlist keeps the default that was set before.

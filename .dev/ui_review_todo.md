@@ -30,78 +30,89 @@ Visual direction: keep the dark, neutral theme and the local fonts (the
 console must work offline); dense layout, subtle motion, status colours with
 fixed meaning (green = ok, amber = attention/unsaved, red = on air / danger).
 
-## Phase 0 – bugs with an effect on air or on data (hotfix)
+## Phase 0 – bugs with an effect on air or on data (hotfix) – done (#15)
 
-- [ ] Gerar (library generator) writes into `manager.current_list`, which the
+- [x] Gerar (library generator) writes into `manager.current_list`, which the
       calendar playout plays from, and into the running config
       (`player/input/folder.rs:82,92`, `api/routes/playlist.rs` generate_for_date).
       Generate into an isolated list and config.
-- [ ] "Anterior" on the first clip skips forward (`utils/control.rs:179,224`).
-- [ ] Split video ignores "Ponto de entrada" (`PlayerView.vue` splitClip).
-- [ ] Timezone chosen when adding a channel is not stored
+- [x] "Anterior" on the first clip skips forward (`utils/control.rs:179,224`).
+- [x] Split video ignores "Ponto de entrada" (`PlayerView.vue` splitClip).
+- [x] Timezone chosen when adding a channel is not stored
       (`db/handles/channel.rs:85`).
 
-## Phase 1 – base components, Player, playlists and calendar
+## Phase 1 – base components, Player, playlists and calendar – done
 
 Base components (used by all later phases):
-- [ ] `UnsavedBar` + leave guard, `ConfirmDialog` (destructive), `InlineEdit`,
-      form field with help/disabled-reason line.
+- [x] Leave guard (`useUnsavedGuard`), destructive variant and verb labels in
+      `GenericModal`, `InlineEdit`.
+- [ ] `UnsavedBar` component and a form field with a disabled-reason line
+      (phase 2, where the settings forms need them).
 
 Default playlist:
-- [ ] Not schedulable: out of the entry select, no "Tocar agora"/"Agendar" in
+- [x] Not schedulable: out of the entry select, no "Tocar agora"/"Agendar" in
       its menu and header; backend rejects entries for the default.
-- [ ] Always loops: no repetition choice while default ("A playlist padrão
+- [x] Always loops: no repetition choice while default ("A playlist padrão
       sempre recomeça"); labels never say "Toca uma vez" for the default.
-- [ ] Star is the toggle "usar como padrão"; making a playlist with entries
+- [x] Star is the toggle "usar como padrão"; making a playlist with entries
       the default lists and removes those entries after confirmation.
-- [ ] Warn when the default is empty (filler plays) – list, calendar, banner.
+- [x] Warn when the default is empty (filler plays) – list, calendar, banner.
 
 Playlists:
-- [ ] Rename inline in the list and in the editor header; colour in a popover;
+- [x] Rename inline in the list and in the editor header; colour in a popover;
       repetition as a switch in the header. Remove the settings modal.
-- [ ] "Toca uma vez" help: "volta o que estiver por baixo na agenda ou a padrão".
-- [ ] Delete with red "Excluir" and the number of entries that go with it.
+- [x] "Toca uma vez" help: "volta o que estiver por baixo na agenda ou a padrão".
+- [x] Delete with red "Excluir" and the number of entries that go with it.
 
 Calendar entry dialog:
-- [ ] Editing shows the playlist as text + "Trocar playlist".
-- [ ] "Tocar agora" opens with "Agora" selected.
-- [ ] Summary says what really follows (computed from the timeline: entry
+- [x] Editing shows the playlist as text + "Trocar playlist".
+- [x] "Tocar agora" opens with "Agora" selected.
+- [x] Summary says what really follows (computed from the timeline: entry
       underneath, default or filler).
-- [ ] Weekly repeat: "A partir de" + first real occurrence.
-- [ ] Cut options: explain that a "toca uma vez" playlist that ends early has
+- [x] Weekly repeat: "A partir de" + first real occurrence.
+- [x] Cut options: explain that a "toca uma vez" playlist that ends early has
       no cut at the exit; "esperar" help says the calendar shows nominal times.
-- [ ] Unsaved-changes guard on Esc/close; one delete pattern.
-- [ ] Labels: "Semana anterior/Próxima semana", status "Agendado"; i18n for
+- [x] Unsaved-changes guard on Esc/close; one delete pattern.
+- [x] Labels: "Semana anterior/Próxima semana", status "Agendado"; i18n for
       "∞", "+1 h", "+3 h".
 
 Calendar view:
-- [ ] Empty default shown as filler; click on default area offers
+- [x] Empty default shown as filler; click on default area offers
       "Abrir playlist / Agendar aqui"; whole entry row clickable; legend colours.
 
 Clip dialog by source type:
-- [ ] File: Entrada/Saída editable, "Duração do arquivo" read-only, áudio,
+- [x] File: Entrada/Saída editable, "Duração do arquivo" read-only, áudio,
       gráficos, dividir (from Entrada). Re-measure when the path is typed.
-- [ ] Web page / live URL: one "Tempo no ar" field; no Entrada, áudio, dividir.
-- [ ] Live ingest: "Tempo no ar"; no áudio, gráficos, dividir (reason shown).
-- [ ] "Publicidade" help (only fades the logo around ads).
-- [ ] Titles "Adicionar clipe"/"Salvar clipe", primary button, delete inside
+- [x] Web page / live URL: one "Tempo no ar" field; no Entrada, áudio, dividir.
+- [x] Live ingest: "Tempo no ar"; no áudio, gráficos, dividir (reason shown).
+- [x] "Publicidade" help (only fades the logo around ads).
+- [x] Titles "Adicionar clipe"/"Salvar clipe", primary button, delete inside
       the dialog (narrow screens cannot delete today).
-- [ ] TimePicker accepts ≥ 24 h; spinner buttons labelled.
+- [x] TimePicker accepts ≥ 24 h; spinner buttons labelled.
 
 Generator and import:
-- [ ] "Duração total" field, no filler padding, no start times in template
+- [x] "Duração total" field, no filler padding, no start times in template
       blocks, "Substituir" vs "Adicionar ao final" with confirmation.
-- [ ] Import: one file, `accept` filter.
+- [x] Import: one file, `accept` filter.
 
 Player controls and table:
-- [ ] "Sincronizar" only while a calendar entry is on air, titled
-      "Voltar à posição do horário"; tooltip for "Próximo" on the last clip.
-- [ ] "Total" of the playlist on air; preview disabled for web/ingest rows.
-- [ ] Column "Início" → "Posição"; main length = time on air (out − in).
-- [ ] "Descartar" confirms.
+- [x] "Sincronizar" only while a calendar entry is on air, titled
+      "Voltar à posição do horário".
+- [ ] Tooltip for "Próximo" on the last clip.
+- [x] "Total" of the playlist on air; preview disabled for web/ingest rows.
+- [x] Column "Início" → "Posição"; main length = time on air (out − in).
+- [x] "Descartar" confirms.
 
 Backend:
-- [ ] `GET /api/program/{id}` from the calendar timeline for calendar channels.
+- [x] `GET /api/program/{id}` from the calendar timeline for calendar channels.
+
+## Channel timezone – done (#16)
+
+- [x] Every view follows the timezone of the selected channel (it used the
+      one of the first channel).
+- [x] Timezone shown on channel cards, player clock, channel switcher,
+      calendar, logs and channel list; warning when it differs from the browser.
+- [x] Setup and new channels start with the timezone of the browser.
 
 ## Phase 2 – channel settings
 

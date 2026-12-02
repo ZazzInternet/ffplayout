@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { ref, nextTick } from 'vue'
+import { useI18n } from 'vue-i18n'
+
 const emit = defineEmits(['update:modelValue'])
+const { t } = useI18n()
 
 const props = defineProps({
     modelValue: {
@@ -91,7 +94,7 @@ function countDown() {
                 ref="timeInput"
                 :value="secToTime(props.modelValue)"
                 type="text"
-                pattern="([01]?[0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\.[0-9]{1,3})?"
+                pattern="[0-9]{1,4}:[0-5][0-9]:[0-5][0-9](\.[0-9]{1,3})?"
                 class="w-full px-1 py-0"
                 @click="setCursorPos"
                 @change="$emit('update:modelValue', timeToSec($event))"
@@ -101,14 +104,23 @@ function countDown() {
         <div class="w-auto">
             <div class="flex flex-col text-xs py-0.5">
                 <button
+                    type="button"
                     class="bg-base-300 hover:bg-base-300/50 px-1 text-[9px] h-3.25 rounded-t"
                     tabindex="0"
+                    :title="t('timePicker.increase')"
+                    :aria-label="t('timePicker.increase')"
                     @click="countUp"
                 >
-                    <i class="bi-chevron-up" />
+                    <i class="bi-chevron-up" aria-hidden="true" />
                 </button>
-                <button class="bg-base-300 hover:bg-base-300/50 px-1 text-[9px] h-3.25 rounded-b" @click="countDown">
-                    <i class="bi-chevron-down" />
+                <button
+                    type="button"
+                    class="bg-base-300 hover:bg-base-300/50 px-1 text-[9px] h-3.25 rounded-b"
+                    :title="t('timePicker.decrease')"
+                    :aria-label="t('timePicker.decrease')"
+                    @click="countDown"
+                >
+                    <i class="bi-chevron-down" aria-hidden="true" />
                 </button>
             </div>
         </div>

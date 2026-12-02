@@ -9,6 +9,7 @@ import { storeToRefs } from 'pinia'
 import { stringFormatter, playlistOperations } from '@/composables/helper'
 import { randomId } from '@/composables/randomId'
 import { formatLength } from '@/composables/scheduleCalendar'
+import { CLIP_FIELDS, clipKind } from '@/composables/clipKind'
 import { ingestDuration, ingestId, ingestPlaylistItem, isIngestSource } from '@/composables/ingest'
 import { DEFAULT_WEB_DURATION, isWebSource, webPlaylistItem } from '@/composables/webPages'
 import { useConfig } from '@/stores/config'
@@ -236,7 +237,7 @@ function deletePlaylistItem(index: number) {
             :class="rowGrid"
         >
             <div class="px-3">
-                {{ t('player.start') }}
+                {{ t('player.position') }}
             </div>
             <div>
                 {{ t('player.file') }}
@@ -245,7 +246,7 @@ function deletePlaylistItem(index: number) {
                 {{ t('player.play') }}
             </div>
             <div class="px-2 hidden 2md:block text-center">
-                {{ t('player.duration') }}
+                {{ t('player.airtime') }}
             </div>
             <div class="px-2 hidden 2md:block text-center">
                 {{ t('player.in') }}
@@ -338,29 +339,63 @@ function deletePlaylistItem(index: number) {
                             />
                         </div>
                         <div class="text-center hover:text-base-content/70">
-                            <button class="cursor-pointer" @click="preview(item.source)">
-                                <i class="bi-play-fill" />
+                            <!-- Web pages and live inputs only have a picture while on air. -->
+                            <button
+                                v-if="CLIP_FIELDS[clipKind(item.source)].inPoint"
+                                type="button"
+                                class="cursor-pointer"
+                                :title="t('media.preview')"
+                                :aria-label="`${t('media.preview')}: ${item.title || filename(item.source)}`"
+                                @click="preview(item.source)"
+                            >
+                                <i class="bi-play-fill" aria-hidden="true" />
                             </button>
+                            <span v-else class="text-base-content/30" :title="t('player.noPreview')">
+                                <i class="bi-play-fill" aria-hidden="true" />
+                            </span>
                         </div>
-                        <div class="text-center hidden 2md:block">{{ secToHMS(item.duration) }}</div>
-                        <div class="text-center hidden 2md:block">
-                            {{ secToHMS(item.in) }}
+                        <div
+                            class="text-center hidden 2md:block"
+                            :title="t('player.fileDuration', { duration: secToHMS(item.duration) })"
+                        >
+                            {{ secToHMS(Math.max(0, item.out - item.in)) }}
                         </div>
-                        <div class="text-center hidden 2md:block">
-                            {{ secToHMS(item.out) }}
-                        </div>
+                        <template v-if="CLIP_FIELDS[clipKind(item.source)].inPoint">
+                            <div class="text-center hidden 2md:block">
+                                {{ secToHMS(item.in) }}
+                            </div>
+                            <div class="text-center hidden 2md:block">
+                                {{ secToHMS(item.out) }}
+                            </div>
+                        </template>
+                        <template v-else>
+                            <div class="text-center hidden 2md:block text-base-content/40">—</div>
+                            <div class="text-center hidden 2md:block text-base-content/40">—</div>
+                        </template>
                         <div class="text-center hidden 2md:block leading-3">
                             <input v-model="item.ad" class="checkbox checkbox-xs rounded" type="checkbox" />
                         </div>
                         <div class="text-center hover:text-base-content/70">
-                            <button class="cursor-pointer" @click="editItem(index)">
+                            <button
+                                type="button"
+                                class="cursor-pointer"
+                                :title="t('player.editClip')"
+                                :aria-label="`${t('player.editClip')}: ${item.title || filename(item.source)}`"
+                                @click="editItem(index)"
+                            >
                                 <i class="bi-pencil-square" />
                             </button>
                         </div>
                         <div
                             class="text-center hidden 2md:block justify-center text-base-content/80 hover:text-base-content/60"
                         >
-                            <button class="cursor-pointer" @click="deletePlaylistItem(index)">
+                            <button
+                                type="button"
+                                class="cursor-pointer"
+                                :title="t('player.deleteClip')"
+                                :aria-label="`${t('player.deleteClip')}: ${item.title || filename(item.source)}`"
+                                @click="deletePlaylistItem(index)"
+                            >
                                 <i class="bi-x-circle-fill" />
                             </button>
                         </div>

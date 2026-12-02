@@ -22,7 +22,7 @@ const emit = defineEmits<{ 'update:modelValue': [value: T] }>()
                 type="button"
                 role="radio"
                 class="btn btn-sm"
-                :class="option.value === modelValue ? 'btn-primary' : 'btn-outline border-base-content/30'"
+                :class="option.value === modelValue ? 'choice-on' : 'choice-off'"
                 :aria-checked="option.value === modelValue"
                 :aria-label="compact ? option.label : undefined"
                 :title="option.title ?? (compact ? option.label : undefined)"

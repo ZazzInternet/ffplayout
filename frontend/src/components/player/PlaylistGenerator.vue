@@ -7,8 +7,11 @@ import { useI18n } from 'vue-i18n'
 import { useWindowSize } from '@vueuse/core'
 import { isEqual } from 'es-toolkit/predicate'
 
+import TimePicker from '@/components/utils/TimePicker.vue'
+
 import { authFetch } from '@/composables/authFetch'
-import { playlistOperations } from '@/composables/helper'
+import { playlistOperations, stringFormatter } from '@/composables/helper'
+import { randomId } from '@/composables/randomId'
 import { useAuth } from '@/stores/auth'
 import { useIndex } from '@/stores/index'
 import { useConfig } from '@/stores/config'
@@ -24,33 +27,30 @@ const mediaStore = useMedia()
 const playlistStore = usePlaylist()
 
 const { processPlaylist } = playlistOperations()
+const { secToHMS } = stringFormatter()
 
 const genGroup = ref({ name: 'genGroup', pull: 'clone', put: false })
 const targetGroup = ref({ name: 'genGroup', pull: true, put: true })
 
-defineProps({
-    close: {
-        type: Function,
-        default() {
-            return ''
-        },
-    },
-})
+const props = defineProps<{ close: () => unknown }>()
 
 const advancedGenerator = ref(false)
 const selectedFolders = ref([] as string[])
 const generateFromAll = ref(false)
 const simpleShuffle = ref(false)
+/** Fill a set length by repeating the files; otherwise every file plays once. */
+const limitLength = ref(false)
+const totalLength = ref(3600)
+/** Generated clips replace the playlist or go to its end. */
+const mode = ref<'append' | 'replace'>('append')
+// Blocks follow each other; their start is only computed for the request.
 const template = ref({
-    sources: [
-        {
-            start: configStore.playout.playlist.day_start,
-            duration: '02:00:00',
-            shuffle: false,
-            paths: [],
-        },
-    ],
+    sources: [newBlock()],
 } as Template)
+
+function newBlock(): TemplateItem {
+    return { uid: randomId(), start: '00:00:00', duration: '02:00:00', shuffle: false, paths: [] }
+}
 
 function setSelectedFolder(event: any, folder: string) {
     if (event.target.checked) {
@@ -102,22 +102,23 @@ function removeTemplate(item: TemplateItem) {
 }
 
 function addTemplate() {
-    const last = template.value.sources[template.value.sources.length - 1]
+    template.value.sources.push(newBlock())
+}
+
+/** The blocks with the start each has after the ones before it. */
+function sequencedBlocks(): TemplateItem[] {
     let start = dayjs('2000-01-01T00:00:00')
 
-    if (last) {
-        const t = dayjs(`2000-01-01T${last.duration}`)
-        start = dayjs(`2000-01-01T${last.start}`)
-            .add(t.hour(), 'hour')
-            .add(t.minute(), 'minute')
-            .add(t.second(), 'second')
-    }
+    return template.value.sources.map((block) => {
+        const length = dayjs(`2000-01-01T${block.duration}`)
+        const item = { ...block, start: start.format('HH:mm:ss') }
 
-    template.value.sources.push({
-        start: start.format('HH:mm:ss'),
-        duration: '02:00:00',
-        shuffle: false,
-        paths: [],
+        // The id only tells the blocks apart in the dialog.
+        delete item.uid
+
+        start = start.add(length.hour(), 'hour').add(length.minute(), 'minute').add(length.second(), 'second')
+
+        return item
     })
 }
 
@@ -130,36 +131,60 @@ async function generatePlaylist() {
     }
 
     if (advancedGenerator.value) {
-        template.value.sources.forEach((item) => {
-            item.paths = item.paths = item.paths
+        const blocks = sequencedBlocks()
+
+        for (const item of blocks) {
+            item.paths = item.paths
                 .map((p) => (typeof p === 'string' ? p : p?.path))
                 .filter((p) => typeof p === 'string')
-        })
-        body.template = template.value
+        }
+
+        body.template = { sources: blocks }
     } else {
         body.shuffle = simpleShuffle.value
+
+        if (limitLength.value && totalLength.value > 0) body.length = totalLength.value
     }
 
-    await authFetch<any>(`/api/library/${configStore.channels[configStore.i]?.id}/generate`, {
+    let generated = false
+
+    await authFetch<PlaylistItem[]>(`/api/library/${configStore.channels[configStore.i]?.id}/generate`, {
         method: 'POST',
         headers: { ...configStore.contentType, ...authStore.authHeader },
         body: JSON.stringify(body),
     })
-        .then((response: any) => {
-            playlistStore.playlist = processPlaylist(response, false)
-            indexStore.msgAlert('success', t('player.generateDone'), 2)
+        .then((response) => {
+            if (response.length === 0) {
+                indexStore.msgAlert('warning', t('player.generateEmpty'), 4)
+                return
+            }
+
+            const kept = mode.value === 'append' ? playlistStore.playlist : []
+
+            playlistStore.playlist = processPlaylist([...kept, ...response], false)
+            indexStore.msgAlert('success', t('player.generateDone', { count: response.length }, response.length), 2)
+            generated = true
         })
         .catch((e: any) => {
             indexStore.msgAlert('error', e.data ? e.data : e, 4)
         })
 
-    // reset selections
+    playlistStore.scrollToItem = true
+    playlistStore.isLoading = false
+
+    return generated
+}
+
+function cancel(close: () => unknown) {
     resetCheckboxes()
     resetTemplate()
     simpleShuffle.value = false
+    close()
+}
 
-    playlistStore.scrollToItem = true
-    playlistStore.isLoading = false
+/** Generates, and closes once there is something to show. */
+async function confirm(close: () => unknown) {
+    if (await generatePlaylist()) cancel(close)
 }
 </script>
 <template>
@@ -169,7 +194,7 @@ async function generatePlaylist() {
         >
             <div class="font-bold text-lg">{{ t('player.generateProgram') }}</div>
 
-            <div class="h-[calc(100%-95px)] mt-3">
+            <div class="mt-3 min-h-0 flex-1 overflow-auto">
                 <div role="tablist" class="tabs tabs-border">
                     <input
                         type="radio"
@@ -333,42 +358,30 @@ async function generatePlaylist() {
                                 </VirtualList>
                                 <ul class="overflow-auto px-1 pb-1">
                                     <li
-                                        v-for="item in template.sources"
-                                        :key="item.start"
+                                        v-for="(item, index) in template.sources"
+                                        :key="item.uid ?? index"
                                         class="flex flex-col gap-1 justify-center items-center border border-base-content/30 rounded-sm mt-1 p-1"
                                     >
-                                        <div
-                                            class="w-full flex flex-wrap xs:grid xs:grid-cols-[58px_64px_67px_64px_minmax(90px,1fr)] xs:join"
-                                        >
-                                            <div
-                                                class="input input-sm join-item px-1 text-center bg-base-200 leading-7"
-                                            >
-                                                {{ t('player.start') }}:
-                                            </div>
-                                            <input
-                                                v-model="item.start"
-                                                type="text"
-                                                class="input input-sm join-item px-1 text-center"
-                                            />
-                                            <div
-                                                class="input input-sm join-item px-1 text-center bg-base-200 leading-7"
-                                            >
-                                                {{ t('player.duration') }}:
-                                            </div>
-                                            <input
-                                                v-model="item.duration"
-                                                type="text"
-                                                class="input input-sm join-item px-1 text-center"
-                                            />
-                                            <label
-                                                class="h-8 join-item px-2 flex items-center justify-start gap-2 bg-base-200 border border-base-content/20 cursor-pointer"
-                                            >
+                                        <div class="w-full flex flex-wrap items-center gap-2">
+                                            <span class="text-sm font-semibold">
+                                                {{ t('player.block', { number: index + 1 }) }}
+                                            </span>
+                                            <label class="flex items-center gap-1 text-sm">
+                                                {{ t('player.duration') }}
+                                                <input
+                                                    v-model="item.duration"
+                                                    type="text"
+                                                    class="input input-sm w-24 px-1 text-center"
+                                                    pattern="([01]?[0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]"
+                                                />
+                                            </label>
+                                            <label class="flex cursor-pointer items-center gap-2 text-sm">
                                                 <input
                                                     v-model="item.shuffle"
                                                     type="checkbox"
                                                     class="checkbox checkbox-xs rounded"
                                                 />
-                                                <span>{{ t('player.shuffle') }}</span>
+                                                {{ t('player.shuffle') }}
                                             </label>
                                         </div>
 
@@ -396,10 +409,12 @@ async function generatePlaylist() {
                                         <div class="w-full flex justify-end">
                                             <button
                                                 type="button"
-                                                class="btn btn-sm bg-base-100"
+                                                class="btn btn-sm btn-ghost"
+                                                :title="t('player.removeBlock')"
+                                                :aria-label="t('player.removeBlock')"
                                                 @click="removeTemplate(item)"
                                             >
-                                                <i class="bi-trash" />
+                                                <i class="bi-trash" aria-hidden="true" />
                                             </button>
                                         </div>
                                     </li>
@@ -410,38 +425,59 @@ async function generatePlaylist() {
                 </div>
             </div>
 
-            <div class="flex h-14 pt-6 justify-end items-center">
-                <div v-if="!advancedGenerator" class="flex gap-4">
-                    <label class="label cursor-pointer gap-2">
-                        <span class="label-text">{{ t('player.all') }}</span>
+            <div class="flex flex-wrap items-center justify-end gap-x-4 gap-y-2 pt-4">
+                <template v-if="!advancedGenerator">
+                    <label class="flex cursor-pointer items-center gap-2 text-sm">
                         <input
                             v-model="generateFromAll"
                             type="checkbox"
                             class="checkbox checkbox-xs rounded"
                             @change="resetCheckboxes()"
                         />
+                        {{ t('player.allMedia') }}
                     </label>
-                    <label class="label cursor-pointer gap-2">
-                        <span class="label-text">{{ t('player.shuffle') }}</span>
+                    <label class="flex cursor-pointer items-center gap-2 text-sm">
                         <input v-model="simpleShuffle" type="checkbox" class="checkbox checkbox-xs rounded" />
+                        {{ t('player.shuffle') }}
                     </label>
-                </div>
-                <div class="join ms-2">
+                    <label class="flex cursor-pointer items-center gap-2 text-sm">
+                        <input v-model="limitLength" type="checkbox" class="checkbox checkbox-xs rounded" />
+                        {{ t('player.totalLength') }}
+                    </label>
+                    <TimePicker v-if="limitLength" v-model="totalLength" class="w-36" />
+                    <span v-else class="text-xs text-base-content/60">{{ t('player.everyFileOnce') }}</span>
+                </template>
+            </div>
+            <div class="flex flex-wrap items-center justify-end gap-x-4 gap-y-2 pt-3">
+                <div v-if="playlistStore.playlist.length > 0" class="join">
                     <button
+                        v-for="option in ['append', 'replace'] as const"
+                        :key="option"
                         type="button"
-                        class="btn btn-sm btn-primary join-item"
-                        @click="(resetCheckboxes(), resetTemplate(), (simpleShuffle = false), close())"
+                        class="btn btn-sm join-item"
+                        :class="mode === option ? 'choice-on' : 'choice-off'"
+                        :aria-pressed="mode === option"
+                        @click="mode = option"
                     >
-                        {{ t('cancel') }}
-                    </button>
-                    <button
-                        type="button"
-                        class="btn btn-sm btn-primary join-item"
-                        @click="(generatePlaylist(), close())"
-                    >
-                        {{ t('ok') }}
+                        {{ t(`player.generate_${option}`) }}
                     </button>
                 </div>
+                <span v-if="mode === 'replace' && playlistStore.playlist.length > 0" class="text-xs text-warning">
+                    {{
+                        t('player.generateReplaces', {
+                            count: playlistStore.playlist.length,
+                            length: secToHMS(playlistStore.playlist.reduce((sum, item) => sum + item.out - item.in, 0)),
+                        })
+                    }}
+                </span>
+                <span class="flex-1" />
+                <button type="button" class="btn btn-sm btn-ghost" @click="cancel(props.close)">
+                    {{ t('cancel') }}
+                </button>
+                <button type="button" class="btn btn-sm btn-primary" @click="confirm(props.close)">
+                    <i class="bi-magic" aria-hidden="true" />
+                    {{ t('player.generateConfirm') }}
+                </button>
             </div>
         </div>
     </div>

@@ -21,6 +21,7 @@ import { useAuth } from '@/stores/auth'
 import { useIndex } from '@/stores/index'
 import { useConfig } from '@/stores/config'
 import { useIngest } from '@/stores/ingest'
+import { useLibrary } from '@/stores/library'
 import { usePlaylist } from '@/stores/playlist'
 
 import 'dayjs/locale/de'
@@ -250,6 +251,28 @@ const navigationTitle = (label: string) => {
 
     return t(label)
 }
+
+const library = useLibrary()
+
+/**
+ * "Sincronizar" returns a calendar entry to the clip its time asks for. A
+ * playlist bound to the day is reset to its schedule. The default playlist
+ * and the filler follow no clock, so there is nothing to return to.
+ */
+const syncAvailable = computed(() => !configStore.usesCalendar || playlistStore.onAir?.source === 'schedule')
+const syncTitle = computed(() => {
+    if (navigationDisabled.value) return navigationTitle('control.reset')
+    if (!syncAvailable.value) return t('control.syncOnlySchedule')
+
+    return t(configStore.usesCalendar ? 'control.syncSchedule' : 'control.reset')
+})
+
+/** Length of the playlist on air; the editor may show another one. */
+const onAirTotal = computed(() => {
+    if (configStore.usesCalendar) return library.byId(playlistStore.onAir?.playlist_id)?.length
+
+    return playlistStore.playlist.reduce((total, { in: seek, out }) => total + (out - seek), 0)
+})
 
 const navigationButtons = [
     { command: 'back', icon: 'bi-skip-start-fill', label: 'control.last', short: 'control.lastShort' },
@@ -666,14 +689,7 @@ const controlPlayout = throttle(async (state: string) => {
                             </div>
                             <div class="flex-1 content-center leading-5 text-sm md:text-base">
                                 <strong> {{ t('player.total') }}: </strong>
-                                {{
-                                    secToHMS(
-                                        playlistStore.playlist.reduce(
-                                            (total, { in: seek, out }) => total + (out - seek),
-                                            0,
-                                        ),
-                                    )
-                                }}
+                                {{ onAirTotal === undefined ? '—' : secToHMS(onAirTotal) }}
                             </div>
                             <div class="flex-1 content-center">
                                 <progress
@@ -800,11 +816,11 @@ const controlPlayout = throttle(async (state: string) => {
                         </div>
                     </div>
                     <div class="grid w-full grid-cols-3 gap-2 px-2 pb-2">
-                        <div :title="navigationTitle('control.reset')">
+                        <div :title="syncTitle">
                             <button
                                 type="button"
                                 class="btn btn-sm w-full gap-1 px-1"
-                                :disabled="navigationDisabled"
+                                :disabled="navigationDisabled || !syncAvailable"
                                 @click="controlPlayout('reset')"
                             >
                                 <i class="bi-arrow-repeat" aria-hidden="true" />
