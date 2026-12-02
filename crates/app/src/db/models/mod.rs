@@ -799,6 +799,8 @@ pub struct InitialSetup {
     pub channel_public: String,
     pub channel_playlists: String,
     pub channel_storage: String,
+    /// IANA timezone of the first channel; `None` keeps the stored one.
+    pub channel_timezone: Option<String>,
     pub username: String,
     pub mail: String,
     pub password_hash: String,

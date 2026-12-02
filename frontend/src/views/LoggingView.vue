@@ -23,6 +23,7 @@ dayjs.extend(LocalizedFormat)
 dayjs.extend(timezone)
 dayjs.extend(utc)
 
+import ChannelZone from '@/components/channel/ChannelZone.vue'
 import { authFetch, authFetchRaw } from '@/composables/authFetch'
 import { sanitizeLogHtml } from '@/composables/logHtml'
 import { useAuth } from '@/stores/auth'
@@ -40,7 +41,7 @@ const { i } = storeToRefs(useConfig())
 const authStore = useAuth()
 const configStore = useConfig()
 const currentLog = ref('')
-const listDate = ref(dayjs().tz(configStore.timezone).format('YYYY-MM-DD'))
+const listDate = ref(dayjs().tz(configStore.channelTimezone).format('YYYY-MM-DD'))
 const lang = ref()
 
 const errorLevel = ref(localStorage.getItem('error_level') || 'INFO')
@@ -105,13 +106,13 @@ function filterLogsBySeverity(logString: string, minSeverity: string): string {
 async function getLog() {
     let date = listDate.value
 
-    if (date === dayjs().tz(configStore.timezone).format('YYYY-MM-DD')) {
+    if (date === dayjs().tz(configStore.channelTimezone).format('YYYY-MM-DD')) {
         date = ''
     }
 
     await authFetch<string>(
         `/api/log/${configStore.channels[configStore.i]?.id}?date=${date}&timezone=${encodeURIComponent(
-            configStore.timezone,
+            configStore.channelTimezone,
         )}`,
         {
             method: 'GET',
@@ -135,12 +136,12 @@ async function downloadLog() {
     const id = configStore.channels[configStore.i]?.id
     let date = listDate.value
 
-    if (date === dayjs().tz(configStore.timezone).format('YYYY-MM-DD')) {
+    if (date === dayjs().tz(configStore.channelTimezone).format('YYYY-MM-DD')) {
         date = ''
     }
 
     const response = await authFetchRaw(
-        `/api/log/${id}?date=${date}&timezone=${encodeURIComponent(configStore.timezone)}&download=true`,
+        `/api/log/${id}?date=${date}&timezone=${encodeURIComponent(configStore.channelTimezone)}&download=true`,
         {
             method: 'GET',
             headers: authStore.authHeader,
@@ -170,7 +171,12 @@ async function downloadLog() {
 </script>
 <template>
     <div class="w-full flex flex-col">
-        <div class="flex justify-end p-3 h-14">
+        <div class="flex items-center justify-end gap-3 p-3 h-14">
+            <!-- Log days and times follow the channel timezone. -->
+            <ChannelZone
+                :zone="configStore.channelTimezone"
+                class="hidden text-xs text-base-content/70 md:inline-flex"
+            />
             <div class="join">
                 <select v-model="errorLevel" class="join-item select select-sm w-24">
                     <option

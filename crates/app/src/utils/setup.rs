@@ -28,6 +28,7 @@ use crate::{
         mail::MailQueue,
         paths::{prepare_writable_directories, validate_directory_path},
         system::SystemStat,
+        time_machine::parse_channel_timezone,
     },
 };
 
@@ -87,6 +88,10 @@ pub struct SetupRequest {
     pub two_factor: bool,
     #[serde(default)]
     pub setup_token: Option<String>,
+    /// Timezone of the first channel, usually the one of the browser that
+    /// completes the setup. The calendar of the channel follows it.
+    #[serde(default)]
+    pub timezone: Option<String>,
 }
 
 fn validate_setup_paths(settings: &SetupSettings) -> Result<(), ServiceError> {
@@ -100,6 +105,18 @@ fn validate_setup_paths(settings: &SetupSettings) -> Result<(), ServiceError> {
     .try_for_each(|(name, path)| {
         validate_directory_path(name, path).map_err(ServiceError::BadRequest)
     })
+}
+
+/// The IANA name of the timezone the first channel is set up with. An empty
+/// value keeps the stored one.
+fn setup_timezone(name: Option<&str>) -> Result<Option<String>, ServiceError> {
+    let Some(name) = name.map(str::trim).filter(|name| !name.is_empty()) else {
+        return Ok(None);
+    };
+    let timezone = parse_channel_timezone(name)
+        .ok_or_else(|| ServiceError::BadRequest(format!("Invalid IANA time zone: {name}")))?;
+
+    Ok(timezone.iana_name().map(str::to_string))
 }
 
 pub async fn complete_setup(
@@ -117,6 +134,9 @@ pub async fn complete_setup(
     }
 
     validate_new_password(&data.password).map_err(ServiceError::BadRequest)?;
+
+    let channel_timezone = setup_timezone(data.timezone.as_deref())?;
+
     validate_setup_paths(&data.settings)?;
 
     let _setup_guard = SETUP_LOCK.lock().await;
@@ -163,6 +183,7 @@ pub async fn complete_setup(
     let directories = prepare_writable_directories(paths).await?;
 
     let setup = InitialSetup {
+        channel_timezone,
         channel_public: channel_path(&settings.public),
         channel_playlists: channel_path(&settings.playlists),
         channel_storage: channel_path(&settings.storage),
@@ -250,6 +271,7 @@ mod tests {
             password: "setup-password".to_string(),
             two_factor: false,
             setup_token: None,
+            timezone: None,
         }
     }
 
@@ -452,6 +474,22 @@ mod tests {
     fn setup_paths_reject_windows_roots_and_relative_components() {
         assert!(validate_setup_path("Logging", r"C:\").is_err());
         assert!(validate_setup_path("Logging", r"C:\logs\..\system").is_err());
+    }
+
+    #[test]
+    fn the_setup_timezone_must_be_a_known_iana_zone() {
+        assert_eq!(
+            setup_timezone(Some(" America/Sao_Paulo "))
+                .unwrap()
+                .as_deref(),
+            Some("America/Sao_Paulo")
+        );
+        assert_eq!(setup_timezone(Some("")).unwrap(), None);
+        assert_eq!(setup_timezone(None).unwrap(), None);
+        assert!(matches!(
+            setup_timezone(Some("Not/AZone")),
+            Err(ServiceError::BadRequest(_))
+        ));
     }
 
     #[test]

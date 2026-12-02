@@ -56,12 +56,16 @@ pub(crate) async fn initialize_setup_with_rollback(
         ));
     }
 
-    sqlx::query("UPDATE channels SET public = $1, playlists = $2, storage = $3 WHERE id = 1")
-        .bind(&data.channel_public)
-        .bind(&data.channel_playlists)
-        .bind(&data.channel_storage)
-        .execute(&mut *transaction)
-        .await?;
+    sqlx::query(
+        "UPDATE channels SET public = $1, playlists = $2, storage = $3,
+        timezone = COALESCE($4, timezone) WHERE id = 1",
+    )
+    .bind(&data.channel_public)
+    .bind(&data.channel_playlists)
+    .bind(&data.channel_storage)
+    .bind(&data.channel_timezone)
+    .execute(&mut *transaction)
+    .await?;
 
     sqlx::query(
         "UPDATE config_output SET active = 0
@@ -148,12 +152,20 @@ async fn restore_setup(
     .execute(&mut *connection)
     .await?;
     sqlx::query(
-        "UPDATE channels SET public = $1, playlists = $2, storage = $3, active = $4 WHERE id = 1",
+        "UPDATE channels SET public = $1, playlists = $2, storage = $3, active = $4,
+        timezone = $5 WHERE id = 1",
     )
     .bind(snapshot.channel.public)
     .bind(snapshot.channel.playlists)
     .bind(snapshot.channel.storage)
     .bind(snapshot.channel.active)
+    .bind(
+        snapshot
+            .channel
+            .timezone
+            .as_ref()
+            .and_then(|timezone| timezone.iana_name().map(str::to_string)),
+    )
     .execute(&mut *connection)
     .await?;
     sqlx::query(
@@ -209,6 +221,7 @@ mod tests {
             channel_public: "/test/public/1".to_string(),
             channel_playlists: "/test/playlists/1".to_string(),
             channel_storage: "/test/storage/1".to_string(),
+            channel_timezone: Some("America/Sao_Paulo".to_string()),
             username: " setup-admin ".to_string(),
             mail: " setup@example.org ".to_string(),
             password_hash: "already-hashed".to_string(),
@@ -255,6 +268,13 @@ mod tests {
         assert_eq!(user.role_id, Some(1));
         assert_eq!(user.channel_ids, Some(vec![1]));
         assert_eq!(channel.storage, setup_data().channel_storage);
+        assert_eq!(
+            channel
+                .timezone
+                .as_ref()
+                .and_then(|timezone| timezone.iana_name()),
+            Some("America/Sao_Paulo")
+        );
         assert_eq!(outputs, ["hls"]);
         assert!(matches!(
             initialize_setup(&pool, &setup_data()).await,

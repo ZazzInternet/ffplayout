@@ -806,6 +806,7 @@ export default {
         compressorKnee: 'Kompressor-Knee (dB)',
     },
     setup: {
+        firstChannel: 'Erster Kanal',
         title: 'Ersteinrichtung',
         admin: 'Globaler Administrator',
         confirmPassword: 'Passwort bestätigen',
@@ -1114,7 +1115,7 @@ export default {
         today: 'Heute',
         previous: 'Zurück',
         next: 'Weiter',
-        timezone: 'Zeiten in {zone}',
+        timesIn: 'Zeiten in',
         view_week: 'Woche',
         view_month: 'Monat',
         noPlaylists: 'Es gibt noch keine Wiedergabelisten. Im Reiter Wiedergabelisten eine anlegen und hier einplanen.',
@@ -1169,5 +1170,17 @@ export default {
         deleteDefault:
             'Dies ist die Standard-Wiedergabeliste. Ohne Standard läuft der Füller, wenn nichts eingeplant ist.',
         openEditor: 'Im Editor öffnen',
+    },
+    zone: {
+        channel: 'Zeitzone des Kanals',
+        channelClock: 'Uhrzeit des Kanals',
+        differs: 'weicht von Ihrer Uhrzeit ab',
+        tooltipSame: 'Zeitzone des Kanals: {zone} ({offset}). Gleiche Uhrzeit wie Ihr Browser.',
+        tooltipDiffers: 'Zeitzone des Kanals: {zone} ({offset}). Ihr Browser: {browser} ({browserOffset}).',
+        yourBrowser: 'Ihr Browser',
+        all: 'Alle Zeitzonen',
+        nowThere: 'Dort jetzt: {time}',
+        notBrowser: 'weicht von Ihrem Browser ab ({zone})',
+        help: 'Kalender, Uhr des Players, Protokolltage und die Gültigkeit von Live-Eingängen folgen dieser Zeitzone.',
     },
 }

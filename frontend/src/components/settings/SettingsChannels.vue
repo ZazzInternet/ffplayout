@@ -4,6 +4,8 @@ import { useI18n } from 'vue-i18n'
 import { cloneDeep } from 'es-toolkit/object'
 
 import ChannelState from '@/components/channel/ChannelState.vue'
+import ChannelZone from '@/components/channel/ChannelZone.vue'
+import TimezoneSelect from '@/components/channel/TimezoneSelect.vue'
 import GenericModal from '@/components/utils/GenericModal.vue'
 
 import { authFetch } from '@/composables/authFetch'
@@ -23,8 +25,6 @@ const showAdd = ref(false)
 const draft = ref({} as Channel)
 const toDelete = ref<Channel>()
 const busy = ref(false)
-
-const timezones = Intl.supportedValuesOf('timeZone')
 
 usePolling(() => statusStore.refresh(), 10000)
 
@@ -141,7 +141,7 @@ async function reload() {
                             <div class="text-xs text-base-content/60 tabular-nums">#{{ channel.id }}</div>
                         </td>
                         <td><ChannelState :state="statusStore.byId[channel.id]?.state" /></td>
-                        <td>{{ channel.timezone }}</td>
+                        <td><ChannelZone :zone="channel.timezone" time class="text-sm" /></td>
                         <td class="max-w-64 truncate" :title="channel.storage">{{ channel.storage }}</td>
                         <td>
                             <div class="flex justify-end gap-1">
@@ -182,9 +182,7 @@ async function reload() {
                 </fieldset>
                 <fieldset class="fieldset">
                     <legend class="fieldset-legend">{{ t('config.timezone') }}</legend>
-                    <select v-model="draft.timezone" class="select w-full">
-                        <option v-for="zone in timezones" :key="zone" :value="zone">{{ zone }}</option>
-                    </select>
+                    <TimezoneSelect v-model="draft.timezone" />
                 </fieldset>
 
                 <details class="mt-4">

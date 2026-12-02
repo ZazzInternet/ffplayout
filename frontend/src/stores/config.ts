@@ -30,7 +30,6 @@ export const useConfig = defineStore('config', {
         } as PlayoutCodecOptions,
         currentUser: 0,
         configUser: {} as User,
-        timezone: 'UTC',
         onetimeInfo: true,
         showPlayer: true,
         showRestartModal: false,
@@ -49,8 +48,11 @@ export const useConfig = defineStore('config', {
 
             return state.playoutSaved.processing?.mode === 'playlist' && !fixed
         },
-        /** Timezone of the selected channel; calendar times are told in it. */
-        channelTimezone: (state) => state.channels[state.i]?.timezone ?? state.timezone,
+        /**
+         * Timezone of the selected channel. Calendar entries, the player
+         * clock, log days and live input validity are told in it.
+         */
+        channelTimezone: (state) => state.channels[state.i]?.timezone || 'UTC',
     },
     actions: {
         async configInit(channelId?: number) {
@@ -92,7 +94,6 @@ export const useConfig = defineStore('config', {
                         throw new Error('User not found')
                     }
 
-                    this.timezone = objs[0].timezone ?? 'UTC'
                     this.channels = objs
                     this.channelsRaw = cloneDeep(objs)
                     this.configCount = objs.length

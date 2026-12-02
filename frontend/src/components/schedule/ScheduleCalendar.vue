@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
+import ChannelZone from '@/components/channel/ChannelZone.vue'
 import { channelWallClock } from '@/composables/channelTime'
 import {
     DAY,
@@ -404,9 +405,9 @@ async function removeEntry(entry: ScheduleEntry) {
             <h2 class="min-w-40 text-base font-semibold first-letter:uppercase">{{ title }}</h2>
             <span v-if="loading" class="loading loading-spinner loading-xs" aria-hidden="true" />
             <span class="flex-1" />
-            <span class="hidden text-xs text-base-content/60 md:inline">
-                <i class="bi-globe-americas" aria-hidden="true" />
-                {{ t('schedule.timezone', { zone: configStore.channelTimezone }) }}
+            <span class="hidden items-center gap-1 text-xs text-base-content/70 md:inline-flex">
+                {{ t('schedule.timesIn') }}
+                <ChannelZone :zone="configStore.channelTimezone" time />
             </span>
             <div class="join">
                 <button
