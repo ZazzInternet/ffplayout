@@ -7,6 +7,8 @@ import { validateGraphicEvents, type GraphicEvent } from '@/composables/playlist
 import type { BrowserLoader } from '@/composables/fileBrowser'
 import type { ManualGraphicLayer } from '@/composables/manualGraphics'
 import PlaylistGraphicsEditor from './PlaylistGraphicsEditor.vue'
+import GenericModal from '@/components/utils/GenericModal.vue'
+import InlineEdit from '@/components/utils/InlineEdit.vue'
 
 const props = defineProps<{
     layer: ManualGraphicLayer
@@ -38,6 +40,19 @@ function reset() {
     baseline.value = cloneDeep([props.layer.name, props.layer.settings])
 }
 
+const confirmRemove = ref(false)
+
+function remove(confirmed: boolean) {
+    confirmRemove.value = false
+    if (confirmed) emit('command', { action: 'clear', layer: props.layer.layer })
+}
+
+/** Renames the stored layer; edits not yet saved stay in the form. */
+function rename(value: string) {
+    name.value = value
+    emit('command', { action: 'save', layer: props.layer.layer, name: value, settings: props.layer.settings })
+}
+
 function save(action: 'save' | 'take') {
     emit('command', { action, layer: props.layer.layer, name: name.value, settings: draft.value[0] })
 }
@@ -46,9 +61,14 @@ function save(action: 'save' | 'take') {
 <template>
     <details class="collapse collapse-arrow bg-base-200 border border-base-content/30">
         <summary class="collapse-title flex flex-wrap items-center gap-2 font-medium">
-            <span class="min-w-0 break-words">{{
-                layer.name || t('graphicsPage.unnamedLayer', { id: layer.layer })
-            }}</span>
+            <span class="min-w-0 break-words" @click.stop.prevent>
+                <InlineEdit
+                    :value="layer.name || t('graphicsPage.unnamedLayer', { id: layer.layer })"
+                    :label="t('graphicsPage.layerName')"
+                    :maxlength="200"
+                    @save="rename"
+                />
+            </span>
             <span class="badge badge-sm" :class="layer.active ? 'badge-success' : 'badge-ghost'">
                 {{
                     t(
@@ -74,18 +94,13 @@ function save(action: 'save' | 'take') {
                 <button
                     class="btn btn-xs"
                     :disabled="busy || !layer.running"
+                    :aria-pressed="layer.visible"
                     @click.stop.prevent="
                         emit('command', { action: 'visibility', layer: layer.layer, visible: !layer.visible })
                     "
                 >
-                    {{ t('graphicsPage.toggle') }}
-                </button>
-                <button
-                    class="btn btn-xs btn-error"
-                    :disabled="busy"
-                    @click.stop.prevent="emit('command', { action: 'clear', layer: layer.layer })"
-                >
-                    {{ t('graphicsPage.clear') }}
+                    <i :class="layer.visible ? 'bi-eye-slash' : 'bi-eye'" aria-hidden="true" />
+                    {{ t(layer.visible ? 'graphicsPage.hide' : 'graphicsPage.show') }}
                 </button>
             </span>
         </summary>
@@ -117,6 +132,7 @@ function save(action: 'save' | 'take') {
                     <button
                         class="btn btn-sm"
                         :disabled="!valid"
+                        :title="t('graphicsPage.updateHelp')"
                         @click="
                             emit('command', {
                                 action: 'update',
@@ -134,8 +150,30 @@ function save(action: 'save' | 'take') {
                     <button class="btn btn-sm btn-ghost" :disabled="!dirty" @click="reset">
                         {{ t('graphicsPage.resetEdits') }}
                     </button>
+                    <button
+                        type="button"
+                        class="btn btn-sm btn-ghost text-error ms-auto"
+                        :disabled="busy"
+                        @click="confirmRemove = true"
+                    >
+                        <i class="bi-trash" aria-hidden="true" />
+                        {{ t('graphicsPage.clear') }}
+                    </button>
                 </div>
+                <p class="mt-1 text-xs text-base-content/70">{{ t('graphicsPage.updateHelp') }}</p>
             </fieldset>
         </div>
+        <GenericModal
+            :show="confirmRemove"
+            :title="t('graphicsPage.clear')"
+            :text="
+                t('graphicsPage.removeQuestion', {
+                    name: layer.name || t('graphicsPage.unnamedLayer', { id: layer.layer }),
+                })
+            "
+            :confirm-label="t('graphicsPage.clear')"
+            variant="danger"
+            :modal-action="remove"
+        />
     </details>
 </template>

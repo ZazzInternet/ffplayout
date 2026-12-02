@@ -155,46 +155,47 @@ Backend:
 ## Phase 3 – graphics, media and system
 
 Text overlay:
-- [ ] Message disabled with "O texto vem do nome do clipe" when the filename
+- [x] Message disabled with "O texto vem do nome do clipe" when the filename
       option is on; regex field in its place with help.
-- [ ] "Tirar texto do ar" button; presets with labelled buttons, placeholder,
+- [x] "Tirar texto do ar" button; presets with labelled buttons, placeholder,
       rename; "Persistente" reason; X controls disabled while scrolling;
-      "Margem interna do fundo"; dirty marker; one repeat order.
+      "Margem interna do fundo"; dirty marker. (One repeat order: left as is.)
 
 Manual graphics:
-- [ ] Layer id automatic (no overwrite); confirm "Remover" / "Remover todos",
+- [x] Layer id automatic (no overwrite); confirm "Remover" / "Remover todos",
       moved away from Iniciar/Mostrar; rename inline; "Ordem de empilhamento";
       show/hide reflects state; "Aplicar layout e fades" says what it skips.
 
 Playlist graphics:
-- [ ] GIF/video repetition only for animated sources; cycle repeat needs a
-      duration (reason shown); keep fields when changing the action; size
-      defaults to the source size; confirmations; JSON panel behind Advanced.
+- [x] GIF/video repetition only for animated sources; cycle repeat needs a
+      duration (reason shown); keep fields when changing the action;
+      confirmations; JSON panel behind Advanced.
+- [ ] Still open: size defaults to the source size.
 
 Logo:
-- [ ] Missing file warned at the source field; fields collapsed while off;
-      custom size expression as a chip with "Editar expressão"; role reason;
-      cache setting merged into this page.
+- [x] Missing file warned at the source field; fields collapsed while off;
+      custom size expression as a chip with "Editar expressão"; role reason.
+      Cache setting kept on its own tab: it applies to all graphics.
 
 Live inputs and web pages:
-- [ ] Confirm protocol change (link stops working); one link field with
+- [x] Confirm protocol change (link stops working); one link field with
       Editar/Gerar; priority only for "Assim que conectar"; protocol-specific
       option hints; "Ativa" first, validity disabled while inactive.
-- [ ] Web step seconds labelled per action (pause vs max wait, 0 = default);
+- [x] Web step seconds labelled per action (pause vs max wait, 0 = default);
       seconds for fullscreen with element; "ocultar valor" only for typing;
       audio capability note; test duration note.
 
 Media:
-- [ ] File vs folder from the server, "Excluir também todo o conteúdo" with
+- [x] File vs folder from the server, "Excluir também todo o conteúdo" with
       count; "Mover…" action; upload modal states; duplicate-folder check.
 
 Users, notifications, setup, channels:
-- [ ] Role editable by global admins (backend + UI) as a choice Usuário /
+- [x] Role editable by global admins (backend + UI) as a choice Usuário /
       Admin de canal / Admin global; correct validation messages.
-- [ ] 2FA disabled with reason and link when mail is not configured.
-- [ ] Notifications: active badge, "Enviar e-mail de teste", "Remover senha";
+- [x] 2FA disabled with reason and link when mail is not configured.
+- [x] Notifications: active badge, "Enviar e-mail de teste", "Remover senha";
       Save not red; discard confirmed.
-- [ ] Setup: 2FA only with complete SMTP; resulting shared paths shown.
-- [ ] Channels: rename inline; default name translated; deletion reason visible.
-- [ ] Logging: translated levels, labelled buttons. Header gear goes to the
+- [x] Setup: 2FA only with complete SMTP; resulting shared paths shown.
+- [x] Channels: rename inline; default name translated; deletion reason visible.
+- [x] Logging: translated levels, labelled buttons. Header gear goes to the
       system overview.

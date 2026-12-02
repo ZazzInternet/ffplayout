@@ -178,14 +178,14 @@ async function downloadLog() {
                 class="hidden text-xs text-base-content/70 md:inline-flex"
             />
             <div class="join">
-                <select v-model="errorLevel" class="join-item select select-sm w-24">
-                    <option
-                        v-for="(index, value) in indexStore.severityLevels"
-                        :key="index"
-                        :value="value"
-                        :selected="value === errorLevel"
-                    >
-                        {{ value }}
+                <select
+                    v-model="errorLevel"
+                    class="join-item select select-sm w-36"
+                    :aria-label="t('log.minLevel')"
+                    :title="t('log.minLevel')"
+                >
+                    <option v-for="(index, value) in indexStore.severityLevels" :key="index" :value="value">
+                        {{ t(`log.levels.${value}`) }}
                     </option>
                 </select>
                 <VueDatePicker
@@ -203,11 +203,15 @@ async function downloadLog() {
                     :ui="{ input: 'join-item input input-sm! max-w-48! text-right pe-3!' }"
                     required
                 />
-                <button class="btn btn-sm btn-primary join-item" :title="t('log.reload')" @click="getLog()">
-                    <i class="bi-arrow-repeat" />
+                <button type="button" class="btn btn-sm btn-primary join-item" @click="getLog()">
+                    <i class="bi-arrow-repeat" aria-hidden="true" />
+                    <span class="hidden sm:inline">{{ t('log.reload') }}</span>
+                    <span class="sr-only sm:hidden">{{ t('log.reload') }}</span>
                 </button>
-                <button class="btn btn-sm btn-primary join-item" :title="t('log.download')" @click="downloadLog">
-                    <i class="bi-download" />
+                <button type="button" class="btn btn-sm btn-primary join-item" @click="downloadLog">
+                    <i class="bi-download" aria-hidden="true" />
+                    <span class="hidden sm:inline">{{ t('log.download') }}</span>
+                    <span class="sr-only sm:hidden">{{ t('log.download') }}</span>
                 </button>
             </div>
         </div>

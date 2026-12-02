@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use axum::{Json, extract::State};
 use protect_axum::authorities::AuthDetails;
 use serde::{Deserialize, Serialize};
@@ -11,7 +13,7 @@ use crate::{
         handles,
         models::{GlobalSettings, Role},
     },
-    utils::errors::ServiceError,
+    utils::{config::Mail, errors::ServiceError, mail},
 };
 
 #[derive(Debug, Serialize)]
@@ -52,6 +54,12 @@ pub struct UpdateGlobalSettings {
     notification_server: String,
     #[serde(default)]
     notification_token: Option<String>,
+    /// Removes the stored SMTP password; a new one in `smtp_password` wins.
+    #[serde(default)]
+    clear_smtp_password: bool,
+    /// Removes the stored notification token; a new one wins.
+    #[serde(default)]
+    clear_notification_token: bool,
 }
 
 pub async fn get_global(
@@ -90,6 +98,12 @@ pub async fn update_global(
         }
     }
 
+    if data.clear_smtp_password {
+        settings.smtp_password.clear();
+    }
+    if data.clear_notification_token {
+        settings.notification_token.clear();
+    }
     if let Some(password) = data.smtp_password.filter(|password| !password.is_empty()) {
         settings.smtp_password = password;
     }
@@ -152,6 +166,59 @@ pub async fn update_global(
     }
 
     Ok(Json(settings.into()))
+}
+
+/// **Send a test mail**
+///
+/// Sends a short mail with the stored mail server settings to the address
+/// of the admin who asks, and answers with that address.
+pub async fn send_test_mail(
+    State(state): State<AppState>,
+    user: AuthUser,
+    details: AuthDetails<Role>,
+) -> Result<Json<String>, ServiceError> {
+    ensure_any_authority(&details, &[&Role::GlobalAdmin])?;
+
+    let settings = handles::select_global(&state.pool).await?;
+    let recipient = handles::select_user(&state.pool, user.id)
+        .await?
+        .mail
+        .map(|mail| mail.trim().to_string())
+        .filter(|mail| mail.contains('@'))
+        .ok_or_else(|| ServiceError::BadRequest("your account has no mail address".into()))?;
+
+    if settings.smtp_server.is_empty()
+        || settings.smtp_user.is_empty()
+        || settings.smtp_password.is_empty()
+    {
+        return Err(ServiceError::BadRequest(
+            "mail server, user and password are needed".into(),
+        ));
+    }
+
+    let config = Mail {
+        subject: "ffplayout test mail".into(),
+        smtp_server: settings.smtp_server,
+        smtp_starttls: settings.smtp_starttls,
+        smtp_user: settings.smtp_user,
+        smtp_password: settings.smtp_password,
+        smtp_port: settings.smtp_port,
+        recipient: recipient.clone(),
+        ..Mail::default()
+    };
+    let send = mail::send_mail(
+        &config,
+        "This is a test mail from ffplayout. The mail settings work.".into(),
+        false,
+    );
+
+    match tokio::time::timeout(Duration::from_secs(30), send).await {
+        Ok(Ok(())) => Ok(Json(recipient)),
+        Ok(Err(error)) => Err(ServiceError::BadRequest(error.to_string())),
+        Err(_) => Err(ServiceError::BadRequest(
+            "the mail server did not answer within 30 seconds".into(),
+        )),
+    }
 }
 
 #[cfg(test)]

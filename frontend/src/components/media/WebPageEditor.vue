@@ -87,6 +87,16 @@ async function save() {
     }
 }
 
+/** Fullscreen waits for its element when it has one; the time is the limit of that wait. */
+function usesSeconds(step: WebStep) {
+    return WEB_STEP_FIELDS[step.action].seconds || (step.action === 'fullscreen' && Boolean(step.selector.trim()))
+}
+
+/** A pause for "wait", the longest wait for the element otherwise; 0 is the default. */
+function secondsLabel(step: WebStep) {
+    return t(step.action === 'wait' ? 'web.secondsPause' : 'web.secondsMaxWait')
+}
+
 async function test() {
     if (testing.value) return
 
@@ -159,6 +169,7 @@ function close() {
                 <input v-model="form.audio" type="checkbox" class="checkbox checkbox-sm" />
                 {{ t('web.audio') }}
             </label>
+            <p v-if="form.audio" class="text-xs text-base-content/70">{{ t('web.audioNeedsPulse') }}</p>
 
             <h4 class="mt-6 font-bold">{{ t('web.steps') }}</h4>
             <p class="mt-1 text-sm text-base-content/70">{{ t('web.stepsHelp') }}</p>
@@ -201,8 +212,8 @@ function close() {
                                 :disabled="!WEB_STEP_FIELDS[step.action].value"
                             />
                         </label>
-                        <label class="fieldset py-0" :class="!WEB_STEP_FIELDS[step.action].seconds && 'invisible'">
-                            <span class="fieldset-legend">{{ t('web.seconds') }}</span>
+                        <label class="fieldset py-0" :class="!usesSeconds(step) && 'invisible'">
+                            <span class="fieldset-legend">{{ secondsLabel(step) }}</span>
                             <input
                                 v-model.number="step.seconds"
                                 type="number"
@@ -210,7 +221,7 @@ function close() {
                                 max="300"
                                 step="0.5"
                                 class="input input-sm w-full"
-                                :disabled="!WEB_STEP_FIELDS[step.action].seconds"
+                                :disabled="!usesSeconds(step)"
                             />
                         </label>
                     </div>
@@ -219,7 +230,8 @@ function close() {
                             <input v-model="step.optional" type="checkbox" class="checkbox checkbox-sm" />
                             {{ t('web.optional') }}
                         </label>
-                        <label v-if="WEB_STEP_FIELDS[step.action].value" class="fieldset-label text-base-content">
+                        <!-- Only typed text, such as a password, is hidden in the form and the logs. -->
+                        <label v-if="step.action === 'type'" class="fieldset-label text-base-content">
                             <input v-model="step.secret" type="checkbox" class="checkbox checkbox-sm" />
                             {{ t('web.secret') }}
                         </label>
@@ -273,6 +285,9 @@ function close() {
                     <i v-else class="bi-play-fill" aria-hidden="true" />
                     {{ testing ? t('web.testing') : t('web.test') }}
                 </button>
+                <span v-if="!testResult && !testing" class="text-xs text-base-content/60">
+                    {{ t('web.testDuration', { seconds: form.preroll }) }}
+                </span>
                 <span v-if="!isNew" class="text-sm text-base-content/60">
                     {{ t('web.playlistSource') }}: <code>{{ webSource(form.id) }}</code>
                 </span>

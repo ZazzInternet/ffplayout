@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { cloneDeep } from 'es-toolkit/object'
 import { useI18n } from 'vue-i18n'
-import { useGraphicMetadata } from '@/composables/graphicMetadata'
+import { useGraphicSource } from '@/composables/graphicMetadata'
 import GraphicSourceInfo from './GraphicSourceInfo.vue'
 import LogoSizeEditor from './LogoSizeEditor.vue'
 import GraphicPositionEditor from './GraphicPositionEditor.vue'
@@ -26,10 +26,11 @@ const config = useConfig()
 const auth = useAuth()
 const channel = computed(() => config.channels[config.i]?.id)
 const form = ref(cloneDeep(config.playoutSaved.processing))
-const mediaInfo = useGraphicMetadata(
+const { info: mediaInfo, missing: logoMissing } = useGraphicSource(
     () => channel.value,
     () => form.value.logo,
 )
+const readOnly = computed(() => auth.role === 'user')
 const canvas = computed<[number, number]>(() => [
     config.playoutSaved.program?.width ?? config.playoutSaved.output.width,
     config.playoutSaved.program?.height ?? config.playoutSaved.output.height,
@@ -155,68 +156,79 @@ onBeforeUnmount(() => {
         <p class="mb-4">{{ t('graphicsPage.logoHelp') }}</p>
         <p v-if="error" role="alert" class="text-error">{{ error }}</p>
         <p v-if="saved" role="status" class="text-success">{{ t('config.updatePlayoutSuccess') }}</p>
-        <fieldset :disabled="busy || !loaded || auth.role === 'user'" class="grid gap-4">
+        <p v-if="readOnly" class="mb-3 text-sm text-base-content/70">
+            <i class="bi-lock" aria-hidden="true" /> {{ t('graphicsPage.logoAdminsOnly') }}
+        </p>
+        <fieldset :disabled="busy || !loaded || readOnly" class="grid gap-4">
             <label class="flex gap-2 items-center"
                 ><input v-model="form.add_logo" type="checkbox" class="toggle" />{{
                     t('graphicsPage.enableLogo')
                 }}</label
             >
-            <label class="fieldset"
-                ><span>{{ t('graphicsEditor.source') }}</span>
-                <span class="join w-full"
-                    ><input v-model="form.logo" class="input input-sm join-item w-full" /><button
-                        type="button"
-                        class="btn btn-sm btn-primary join-item"
-                        :aria-label="t('fileBrowser.title')"
-                        @click="browsing = true"
+            <!-- The logo settings are kept while it is off, but not shown. -->
+            <p v-if="!form.add_logo" class="text-sm text-base-content/70">{{ t('graphicsPage.logoOffHelp') }}</p>
+            <template v-else>
+                <label class="fieldset"
+                    ><span>{{ t('graphicsEditor.source') }}</span>
+                    <span class="join w-full"
+                        ><input v-model="form.logo" class="input input-sm join-item w-full" /><button
+                            type="button"
+                            class="btn btn-sm btn-primary join-item"
+                            :aria-label="t('fileBrowser.title')"
+                            @click="browsing = true"
+                        >
+                            <i class="bi-folder2-open" aria-hidden="true" />{{ t('graphicsEditor.browse') }}
+                        </button></span
                     >
-                        <i class="bi-folder2-open" aria-hidden="true" />{{ t('graphicsEditor.browse') }}
-                    </button></span
-                >
-                <GraphicSourceInfo :info="mediaInfo" />
-                <span class="text-xs">{{ t('config.processingLogoPath') }}</span>
-            </label>
-            <GraphicPositionEditor
-                v-if="previewable && channel"
-                :channel="channel"
-                :source="form.logo"
-                :canvas="canvas"
-                :position="logoPixels ?? [0, 0]"
-                :size="logoSize"
-                :source-size="sourceSize"
-                :opacity="form.logo_opacity"
-                contain
-                @layout="layout"
-            />
-            <p v-if="previewable && logoSize && !logoPixels" role="status" class="text-xs text-warning">
-                {{ t('graphicsPage.logoPositionUnknown') }}
-            </p>
-            <p v-if="previewable && sourceSize && !logoSize" role="status" class="text-xs text-warning">
-                {{ t('graphicsPage.logoSizeUnknown') }}
-            </p>
-            <SliderField v-model="form.logo_opacity" :label="t('graphicsEditor.opacityPercent')" percent />
-            <details class="border-t border-base-content/20 pt-2">
-                <summary class="cursor-pointer text-sm font-semibold">
-                    <i class="bi-gear" aria-hidden="true" /> {{ t('graphicsEditor.advanced') }}
-                </summary>
-                <div class="grid gap-4 mt-2">
-                    <LogoSizeEditor v-model="form.logo_scale" />
-                    <label class="fieldset"
-                        ><span>{{ t('graphicsPage.logoPositionRaw') }}</span
-                        ><input v-model="form.logo_position" class="input input-sm w-full font-mono" /><span
-                            class="text-xs"
-                            >{{ t('graphicsPage.logoPositionHelp') }}</span
-                        ></label
-                    >
-                    <div class="fieldset">
-                        <label class="flex gap-2 items-center">
-                            <input v-model="form.logo_high_quality" type="checkbox" class="toggle toggle-sm" />
-                            {{ t('graphicsPage.highQuality') }}
-                        </label>
-                        <p class="text-xs">{{ t('graphicsPage.qualityHelp') }}</p>
+                    <GraphicSourceInfo :info="mediaInfo" />
+                    <span v-if="logoMissing" class="text-xs text-warning" role="alert">
+                        <i class="bi-exclamation-triangle-fill" aria-hidden="true" />
+                        {{ t('graphicsPage.logoMissing') }}
+                    </span>
+                    <span class="text-xs">{{ t('config.processingLogoPath') }}</span>
+                </label>
+                <GraphicPositionEditor
+                    v-if="previewable && channel"
+                    :channel="channel"
+                    :source="form.logo"
+                    :canvas="canvas"
+                    :position="logoPixels ?? [0, 0]"
+                    :size="logoSize"
+                    :source-size="sourceSize"
+                    :opacity="form.logo_opacity"
+                    contain
+                    @layout="layout"
+                />
+                <p v-if="previewable && logoSize && !logoPixels" role="status" class="text-xs text-warning">
+                    {{ t('graphicsPage.logoPositionUnknown') }}
+                </p>
+                <p v-if="previewable && sourceSize && !logoSize" role="status" class="text-xs text-warning">
+                    {{ t('graphicsPage.logoSizeUnknown') }}
+                </p>
+                <SliderField v-model="form.logo_opacity" :label="t('graphicsEditor.opacityPercent')" percent />
+                <details class="border-t border-base-content/20 pt-2">
+                    <summary class="cursor-pointer text-sm font-semibold">
+                        <i class="bi-gear" aria-hidden="true" /> {{ t('graphicsEditor.advanced') }}
+                    </summary>
+                    <div class="grid gap-4 mt-2">
+                        <LogoSizeEditor v-model="form.logo_scale" />
+                        <label class="fieldset"
+                            ><span>{{ t('graphicsPage.logoPositionRaw') }}</span
+                            ><input v-model="form.logo_position" class="input input-sm w-full font-mono" /><span
+                                class="text-xs"
+                                >{{ t('graphicsPage.logoPositionHelp') }}</span
+                            ></label
+                        >
+                        <div class="fieldset">
+                            <label class="flex gap-2 items-center">
+                                <input v-model="form.logo_high_quality" type="checkbox" class="toggle toggle-sm" />
+                                {{ t('graphicsPage.highQuality') }}
+                            </label>
+                            <p class="text-xs">{{ t('graphicsPage.qualityHelp') }}</p>
+                        </div>
                     </div>
-                </div>
-            </details>
+                </details>
+            </template>
             <button class="btn btn-sm btn-primary w-fit" type="submit">{{ t('config.save') }}</button>
         </fieldset>
         <GenericModal

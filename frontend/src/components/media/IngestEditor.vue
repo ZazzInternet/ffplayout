@@ -37,6 +37,8 @@ const options = ref('')
 const demuxerOptions = ref('')
 const saving = ref(false)
 const generating = ref(false)
+/** The address is generated; editing it by hand is on request. */
+const editingIdentifier = ref(false)
 
 const isNew = computed(() => !form.value.id)
 const link = computed(() =>
@@ -72,6 +74,8 @@ watch(
         options.value = optionsToText(form.value.options)
         demuxerOptions.value = optionsToText(form.value.demuxer_options)
 
+        editingIdentifier.value = false
+
         if (!props.input) generateLink()
     },
     { immediate: true },
@@ -101,6 +105,19 @@ async function generateLink() {
     } finally {
         generating.value = false
     }
+}
+
+/**
+ * A new protocol needs a new address. For a saved input the old link stops
+ * working once saved, so that is asked first.
+ */
+function changeBackend(backend: LiveInput['backend']) {
+    if (backend === form.value.backend) return
+
+    if (!isNew.value && !window.confirm(t('ingest.protocolChangeQuestion'))) return
+
+    form.value.backend = backend
+    generateLink()
 }
 
 async function copyLink() {
@@ -167,12 +184,12 @@ function close() {
                             :class="form.backend === backend ? 'btn-active font-bold' : 'text-base-content/60'"
                         >
                             <input
-                                v-model="form.backend"
+                                :checked="form.backend === backend"
                                 type="radio"
                                 name="ingest-backend"
                                 class="sr-only"
                                 :value="backend"
-                                @change="generateLink"
+                                @change="changeBackend(backend as LiveInput['backend'])"
                             />
                             {{ backend.toUpperCase() }}
                         </label>
@@ -201,12 +218,26 @@ function close() {
                     >
                         <i class="bi-clipboard" aria-hidden="true" />
                     </button>
+                    <button
+                        type="button"
+                        class="btn btn-sm join-item"
+                        :aria-pressed="editingIdentifier"
+                        @click="editingIdentifier = !editingIdentifier"
+                    >
+                        <i class="bi-pencil" aria-hidden="true" />
+                        {{ t('ingest.editLink') }}
+                    </button>
                     <button type="button" class="btn btn-sm join-item" :disabled="generating" @click="generateLink">
                         <span v-if="generating" class="loading loading-spinner loading-xs" />
                         <i v-else class="bi-shuffle" aria-hidden="true" />
                         {{ t('ingest.generate') }}
                     </button>
                 </div>
+                <label v-if="editingIdentifier" class="fieldset mt-1">
+                    <span class="fieldset-legend">{{ t('config.liveListenerUrl') }}</span>
+                    <input v-model="form.identifier" type="text" class="input input-sm w-full font-mono" required />
+                    <span class="label text-wrap">{{ t('ingest.listenHelp') }}</span>
+                </label>
                 <span class="label text-wrap">{{ t(isNew ? 'ingest.linkHelp' : 'ingest.linkHelpExisting') }}</span>
             </fieldset>
 
@@ -238,7 +269,12 @@ function close() {
                 </label>
             </fieldset>
 
-            <fieldset class="fieldset">
+            <label class="fieldset-label mt-2 text-base-content">
+                <input v-model="form.enabled" type="checkbox" class="toggle toggle-sm" />
+                {{ t('ingest.enabled') }}
+            </label>
+
+            <fieldset class="fieldset" :disabled="!form.enabled">
                 <legend class="fieldset-legend">{{ t('ingest.validity') }}</legend>
                 <div class="grid gap-x-4 gap-y-2 sm:grid-cols-2">
                     <label>
@@ -260,26 +296,21 @@ function close() {
                     {{ t('ingest.validityInvalid') }}
                 </span>
                 <span class="label text-wrap">
-                    {{ t('ingest.validityHelp', { timezone: configStore.channelTimezone }) }}
+                    {{
+                        form.enabled
+                            ? t('ingest.validityHelp', { timezone: configStore.channelTimezone })
+                            : t('ingest.validityInactive')
+                    }}
                 </span>
             </fieldset>
-
-            <label class="fieldset-label mt-2 text-base-content">
-                <input v-model="form.enabled" type="checkbox" class="toggle toggle-sm" />
-                {{ t('ingest.enabled') }}
-            </label>
 
             <div class="collapse collapse-arrow mt-4 border border-base-content/20">
                 <input type="checkbox" :aria-label="t('player.advanced')" />
                 <div class="collapse-title text-sm font-bold">{{ t('player.advanced') }}</div>
                 <div class="collapse-content">
-                    <label class="fieldset">
-                        <span class="fieldset-legend">{{ t('config.liveListenerUrl') }}</span>
-                        <input v-model="form.identifier" type="text" class="input input-sm w-full font-mono" required />
-                        <span class="label text-wrap">{{ t('ingest.listenHelp') }}</span>
-                    </label>
                     <div class="grid gap-x-4 sm:grid-cols-2">
-                        <label class="fieldset">
+                        <!-- Priority decides between inputs that take over as soon as they connect. -->
+                        <label v-if="form.auto_takeover" class="fieldset">
                             <span class="fieldset-legend">{{ t('config.liveListenerPriority') }}</span>
                             <input
                                 v-model.number="form.priority"
@@ -314,8 +345,11 @@ function close() {
                                 v-model="options"
                                 rows="3"
                                 class="textarea textarea-sm w-full font-mono"
-                                placeholder="latency=200000"
+                                :placeholder="form.backend === 'srt' ? 'latency=200000' : 'timeout=5'"
                             />
+                            <span class="label text-wrap">{{
+                                t(form.backend === 'srt' ? 'ingest.optionsHintSrt' : 'ingest.optionsHintRtmp')
+                            }}</span>
                         </label>
                         <label class="fieldset">
                             <span class="fieldset-legend">{{ t('config.liveDemuxerOptions') }}</span>

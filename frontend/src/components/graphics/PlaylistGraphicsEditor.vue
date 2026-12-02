@@ -89,6 +89,9 @@ const mediaInfo = useGraphicMetadata(
     () => sourcePath.value,
 )
 
+/** Only videos and animated images have frames of their own to repeat. */
+const staticSource = computed(() => mediaInfo.value != null && mediaInfo.value.source_duration == null)
+
 watch(canSave, (valid) => emit('validity', valid), { immediate: true, flush: 'sync' })
 
 function publish(value: GraphicEvent[]) {
@@ -155,6 +158,7 @@ function add() {
 }
 
 function remove(index: number) {
+    if (!window.confirm(t('graphicsEditor.removeQuestion', { index: index + 1 }))) return
     browsing.value = undefined
     publish(events.value!.filter((_, i) => i !== index))
     selected.value = undefined
@@ -174,10 +178,26 @@ function sort() {
     selected.value = undefined
 }
 
+/** Values that "show" and "update" share are kept when the action changes. */
+const SHARED_LAYOUT = ['position', 'opacity', 'z_index', 'fade_in', 'fade_out'] as const
+
 function action(index: number, value: GraphicAction) {
     const rows = events.value!.slice()
-    rows[index] = newGraphicEvent(value, rows[index].at, rows[index].layer ?? 1)
+    const previous = rows[index]
+    const next = newGraphicEvent(value, previous.at, previous.layer ?? 1)
+
+    if ((value === 'take' || value === 'update') && (previous.action === 'take' || previous.action === 'update')) {
+        for (const key of SHARED_LAYOUT) {
+            if (previous[key] != null) Object.assign(next, { [key]: previous[key] })
+        }
+    }
+
+    rows[index] = next
     publish(rows)
+}
+
+function clearAll() {
+    if (window.confirm(t('graphicsEditor.clearQuestion'))) publish([])
 }
 
 function source(path: string) {
@@ -425,12 +445,20 @@ function source(path: string) {
                         unit="s"
                         @update:model-value="update(index, { fade_out: $event })"
                     />
-                    <RepeatField
+                    <!-- A cycle is fade in, duration and fade out; without a duration there is nothing to repeat. -->
+                    <fieldset
                         class="sm:col-span-2"
-                        :model-value="event.repeat ?? 1"
-                        :label="t('graphicsEditor.repeat')"
-                        @update:model-value="update(index, { repeat: $event })"
-                    />
+                        :disabled="totalDuration(event) == null && (event.repeat ?? 1) === 1"
+                    >
+                        <RepeatField
+                            :model-value="event.repeat ?? 1"
+                            :label="t('graphicsEditor.repeat')"
+                            @update:model-value="update(index, { repeat: $event })"
+                        />
+                        <p v-if="totalDuration(event) == null" class="text-xs text-base-content/70">
+                            {{ t('graphicsEditor.repeatNeedsDuration') }}
+                        </p>
+                    </fieldset>
                     <SliderField
                         v-if="(event.repeat ?? 1) !== 1 || (event.pause ?? 0) > 0"
                         class="sm:col-span-2"
@@ -508,18 +536,23 @@ function source(path: string) {
                             />
                         </div>
                         <template v-if="event.action === 'take'">
-                            <RepeatField
-                                :model-value="event.source_repeat ?? 'forever'"
-                                :label="t('graphicsEditor.source_repeat')"
-                                @update:model-value="update(index, { source_repeat: $event })"
-                            />
-                            <SegmentedField
-                                class="sm:col-span-2"
-                                :model-value="event.source_end ?? 'hide'"
-                                :label="t('graphicsEditor.source_end')"
-                                :options="sourceEndOptions"
-                                @update:model-value="update(index, { source_end: $event })"
-                            />
+                            <p v-if="staticSource" class="text-xs text-base-content/70 sm:col-span-2">
+                                {{ t('graphicsEditor.staticSource') }}
+                            </p>
+                            <template v-else>
+                                <RepeatField
+                                    :model-value="event.source_repeat ?? 'forever'"
+                                    :label="t('graphicsEditor.source_repeat')"
+                                    @update:model-value="update(index, { source_repeat: $event })"
+                                />
+                                <SegmentedField
+                                    class="sm:col-span-2"
+                                    :model-value="event.source_end ?? 'hide'"
+                                    :label="t('graphicsEditor.source_end')"
+                                    :options="sourceEndOptions"
+                                    @update:model-value="update(index, { source_end: $event })"
+                                />
+                            </template>
                             <div class="fieldset sm:col-span-2">
                                 <label class="flex gap-2 items-center">
                                     <input
@@ -553,12 +586,17 @@ function source(path: string) {
             <button v-if="!manual && events && events.length > 1" type="button" class="btn btn-sm" @click="sort">
                 <i class="bi-sort-numeric-down" aria-hidden="true" />{{ t('graphicsEditor.sort') }}
             </button>
-            <button v-if="!manual && model != null" type="button" class="btn btn-sm" @click="publish([])">
+            <button
+                v-if="!manual && model != null"
+                type="button"
+                class="btn btn-sm btn-ghost text-error"
+                @click="clearAll"
+            >
                 <i class="bi-trash" aria-hidden="true" />{{ t('graphicsEditor.clear') }}
             </button>
         </div>
         <details v-if="model != null" class="text-sm mt-2">
-            <summary class="cursor-pointer">JSON</summary>
+            <summary class="cursor-pointer">{{ t('graphicsEditor.advancedJson') }}</summary>
             <pre class="overflow-auto max-h-60 bg-base-200 rounded p-2 mt-2 text-xs">{{
                 JSON.stringify(model, null, 2)
             }}</pre>

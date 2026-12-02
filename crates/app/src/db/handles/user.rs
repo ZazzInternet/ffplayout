@@ -169,6 +169,8 @@ where
     Ok(())
 }
 
+/// Updates a user in one transaction. A new `role_id` of 1 (global admin)
+/// also grants every channel, as global admins have them all.
 pub async fn update_user_with_channels(
     pool: &SqlitePool,
     id: i32,
@@ -176,13 +178,31 @@ pub async fn update_user_with_channels(
     mail: Option<String>,
     password_hash: Option<String>,
     channel_ids: Option<Vec<i32>>,
+    role_id: Option<i32>,
 ) -> Result<(), ProcessError> {
     let mut transaction = pool.begin().await?;
     update_user(&mut *transaction, id, two_factor, mail, password_hash).await?;
 
+    if let Some(role_id) = role_id {
+        sqlx::query("UPDATE auth_user SET role_id = $1 WHERE id = $2")
+            .bind(role_id)
+            .bind(id)
+            .execute(&mut *transaction)
+            .await?;
+    }
+
     if let Some(channel_ids) = channel_ids {
         delete_user_channels(&mut *transaction, id).await?;
         insert_user_channel(&mut transaction, id, channel_ids).await?;
+    }
+
+    if role_id == Some(1) {
+        sqlx::query(
+            "INSERT OR IGNORE INTO auth_user_channels (channel_id, user_id) SELECT id, $1 FROM channels",
+        )
+        .bind(id)
+        .execute(&mut *transaction)
+        .await?;
     }
 
     transaction.commit().await?;
@@ -315,6 +335,7 @@ mod tests {
             Some("after@example.org".to_string()),
             Some("new-hash".to_string()),
             Some(vec![i32::MAX]),
+            None,
         )
         .await;
 
@@ -331,6 +352,7 @@ mod tests {
             Some("after@example.org".to_string()),
             None,
             Some(Vec::new()),
+            None,
         )
         .await
         .unwrap();
@@ -338,6 +360,36 @@ mod tests {
 
         assert_eq!(updated.mail.as_deref(), Some("after@example.org"));
         assert!(!updated.channel_ids.unwrap().contains(&1));
+    }
+
+    #[tokio::test]
+    async fn promoting_to_global_admin_grants_every_channel() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        crate::db::handles::db_migrate(&pool).await.unwrap();
+        sqlx::query("INSERT INTO auth_user (id, mail, username, password, role_id) VALUES (7, 'role@example.org', 'role-user', 'hash', 3)")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        update_user_with_channels(&pool, 7, None, None, None, Some(Vec::new()), Some(1))
+            .await
+            .unwrap();
+        let promoted = select_login(&pool, "role-user").await.unwrap();
+        let channels: Vec<i32> = sqlx::query_scalar("SELECT id FROM channels")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+
+        assert_eq!(promoted.role_id, Some(1));
+        assert!(!channels.is_empty());
+        assert!(
+            channels
+                .iter()
+                .all(|id| promoted.channel_ids.as_ref().unwrap().contains(id))
+        );
     }
 
     #[tokio::test]

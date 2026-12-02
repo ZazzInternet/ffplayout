@@ -5,6 +5,7 @@ import { storeToRefs } from 'pinia'
 import { useHead } from '@unhead/vue'
 
 import GenericModal from '@/components/utils/GenericModal.vue'
+import InlineEdit from '@/components/utils/InlineEdit.vue'
 import SegmentedField from '@/components/graphics/SegmentedField.vue'
 import SliderField from '@/components/graphics/SliderField.vue'
 import StepperField from '@/components/graphics/StepperField.vue'
@@ -58,6 +59,17 @@ const defaultForm = (): TextPreset => ({
     fade_out_seconds: 0,
 })
 const form = ref<TextPreset>(defaultForm())
+/** The preset as stored, to tell whether the form has unsaved changes. */
+const loaded = ref(JSON.stringify(form.value))
+const presetDirty = computed(() => Boolean(selected.value) && JSON.stringify(form.value) !== loaded.value)
+
+function load(preset: TextPreset) {
+    form.value = preset
+    loaded.value = JSON.stringify(preset)
+}
+
+/** A horizontal scroll moves the text across, so its X position is not used. */
+const scrollsSideways = computed(() => form.value.scroll_direction !== 'none')
 const canvas = computed<[number, number]>(() => [
     configStore.playoutSaved.program?.width ?? configStore.playoutSaved.output.width,
     configStore.playoutSaved.program?.height ?? configStore.playoutSaved.output.height,
@@ -116,13 +128,13 @@ async function getPreset(index: number) {
 
             if (persistentPreset) {
                 selected.value = persistentPreset.name
-                form.value = persistentPreset
+                load(persistentPreset)
             } else {
                 selected.value = null
-                form.value = defaultForm()
+                load(defaultForm())
             }
-        } else {
-            form.value = data[index]
+        } else if (data[index]) {
+            load(data[index])
         }
     })
 }
@@ -140,7 +152,7 @@ function onChange(event: Event) {
     selected.value = select.value || null
 
     if (select.selectedIndex === 0) {
-        form.value = defaultForm()
+        load(defaultForm())
         return
     }
 
@@ -156,10 +168,55 @@ async function savePreset() {
                 body: JSON.stringify(form.value),
             })
 
+            loaded.value = JSON.stringify(form.value)
             indexStore.msgAlert('success', t('message.saveDone'), 2)
         } catch {
             indexStore.msgAlert('error', t('message.saveFailed'), 2)
         }
+    }
+}
+
+/** Renames the selected preset; its other values stay as stored. */
+async function renamePreset(name: string) {
+    if (!selected.value || presets.value.some((item) => item.name === name)) {
+        indexStore.msgAlert('error', t('message.nameTaken'), 3)
+        return
+    }
+
+    const stored = { ...(JSON.parse(loaded.value) as TextPreset), name }
+
+    try {
+        await authFetch<TextPreset>(`/api/presets/${configStore.channels[configStore.i]?.id}/${stored.id}`, {
+            method: 'PUT',
+            headers: { ...configStore.contentType, ...authStore.authHeader },
+            body: JSON.stringify(stored),
+        })
+
+        const entry = presets.value.find((item) => item.name === selected.value)
+
+        if (entry) entry.name = name
+        selected.value = name
+        form.value.name = name
+        loaded.value = JSON.stringify(stored)
+        indexStore.msgAlert('success', t('message.saveDone'), 2)
+    } catch {
+        indexStore.msgAlert('error', t('message.saveFailed'), 2)
+    }
+}
+
+/** Takes the text off air; it does not come back after a restart either. */
+async function clearText() {
+    try {
+        await authFetch<void>(`/api/control/${configStore.channels[configStore.i]?.id}/text`, {
+            method: 'POST',
+            headers: { ...configStore.contentType, ...authStore.authHeader },
+            body: JSON.stringify({ ...form.value, text: '', use_filename: false, persistent: false }),
+        })
+
+        form.value.persistent = false
+        indexStore.msgAlert('success', t('message.clearDone'), 2)
+    } catch {
+        indexStore.msgAlert('error', t('message.sendFailed'), 2)
     }
 }
 
@@ -221,44 +278,70 @@ async function submitMessage() {
     <div>
         <div class="flex flex-col items-center pt-10 px-8">
             <div class="mt-2 w-full max-w-4xl">
-                <div class="flex flex-col xs:flex-row w-full join">
+                <!-- Presets keep a look and a text to send again later. -->
+                <div class="flex flex-wrap items-center gap-2">
                     <div class="grow xs:max-w-72">
                         <select
                             v-model="selected"
-                            class="select select-primary select-sm w-full"
+                            class="select select-sm w-full"
+                            :aria-label="t('message.preset')"
                             @change="onChange($event)"
                         >
-                            <option v-for="item in presets" :key="item.name">{{ item.name }}</option>
+                            <option v-for="item in presets" :key="item.name" :value="item.name || null">
+                                {{ item.name || t('message.noPreset') }}
+                            </option>
                         </select>
                     </div>
+                    <InlineEdit
+                        v-if="selected"
+                        :value="selected"
+                        :label="t('message.renamePreset')"
+                        class="max-w-48"
+                        @save="renamePreset"
+                    />
+                    <span v-if="presetDirty" class="badge badge-warning badge-sm">{{
+                        t('message.presetChanged')
+                    }}</span>
                     <button
-                        class="btn btn-sm join-item btn-primary"
-                        :title="t('message.savePreset')"
+                        type="button"
+                        class="btn btn-sm"
+                        :class="presetDirty ? 'btn-warning' : 'btn-outline'"
+                        :disabled="!selected || !presetDirty"
+                        :title="selected ? undefined : t('message.savePresetNeedsOne')"
                         @click="savePreset()"
                     >
-                        <i class="bi-cloud-upload" />
+                        <i class="bi-cloud-upload" aria-hidden="true" />
+                        {{ t('message.savePreset') }}
+                    </button>
+                    <button type="button" class="btn btn-sm btn-outline" @click="showCreateModal = true">
+                        <i class="bi-file-plus" aria-hidden="true" />
+                        {{ t('message.newPreset') }}
                     </button>
                     <button
-                        class="btn btn-sm join-item btn-primary"
-                        :title="t('message.newPreset')"
-                        @click="showCreateModal = true"
-                    >
-                        <i class="bi-file-plus" />
-                    </button>
-                    <button
-                        class="btn btn-sm join-item btn-primary"
-                        :title="t('message.delPreset')"
+                        type="button"
+                        class="btn btn-sm btn-ghost"
+                        :class="selected && 'text-error'"
+                        :disabled="!selected"
                         @click="showDeleteModal = true"
                     >
-                        <i class="bi-file-minus" />
+                        <i class="bi-trash" aria-hidden="true" />
+                        {{ t('message.delPreset') }}
                     </button>
                 </div>
 
                 <form class="my-6 w-full" @submit.prevent="submitMessage">
+                    <!-- With the clip name as text, the regex takes the place of the message. -->
+                    <fieldset v-if="form.use_filename" class="fieldset">
+                        <legend class="fieldset-legend">{{ t('message.filenameRegex') }}</legend>
+                        <input v-model="form.filename_regex" type="text" class="input input-sm w-full font-mono" />
+                        <p class="fieldset-label whitespace-normal">{{ t('message.filenameRegexHelp') }}</p>
+                    </fieldset>
                     <textarea
+                        v-else
                         v-model="form.text"
                         class="textarea w-full"
                         rows="6"
+                        :aria-label="t('message.placeholder')"
                         :placeholder="t('message.placeholder')"
                     />
 
@@ -292,7 +375,10 @@ async function submitMessage() {
                             </label>
                         </fieldset>
                         <fieldset class="fieldset rounded-box">
-                            <label class="fieldset-label text-base-content">
+                            <label
+                                class="fieldset-label text-base-content"
+                                :title="form.id <= 0 ? t('message.persistentNeedsPreset') : t('message.persistentHelp')"
+                            >
                                 <input
                                     v-model="form.persistent"
                                     type="checkbox"
@@ -303,10 +389,9 @@ async function submitMessage() {
                             </label>
                         </fieldset>
                     </div>
-                    <fieldset v-if="form.use_filename" class="fieldset">
-                        <legend class="fieldset-legend">{{ t('message.filenameRegex') }}</legend>
-                        <input v-model="form.filename_regex" type="text" class="input input-sm w-full" />
-                    </fieldset>
+                    <p class="mt-1 text-xs text-base-content/70">
+                        {{ form.id <= 0 ? t('message.persistentNeedsPreset') : t('message.persistentHelp') }}
+                    </p>
 
                     <div class="mt-4 grid lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-6">
                         <TextPositionEditor
@@ -366,7 +451,7 @@ async function submitMessage() {
                                 </div>
                                 <SliderField
                                     v-model="form.background_padding"
-                                    :label="t('message.borderWidth')"
+                                    :label="t('message.boxPadding')"
                                     :min="0"
                                     :max="60"
                                     :hard-max="null"
@@ -437,7 +522,7 @@ async function submitMessage() {
                             <i class="bi-gear" aria-hidden="true" /> {{ t('graphicsEditor.advanced') }}
                         </summary>
                         <div class="grid xs:grid-cols-2 gap-4 mt-2">
-                            <fieldset class="fieldset">
+                            <fieldset class="fieldset" :disabled="scrollsSideways">
                                 <legend class="fieldset-legend">{{ t('message.xAxis') }}</legend>
                                 <input
                                     v-model="form.position_x"
@@ -445,6 +530,9 @@ async function submitMessage() {
                                     name="x"
                                     class="input input-sm w-full font-mono"
                                 />
+                                <p v-if="scrollsSideways" class="fieldset-label whitespace-normal">
+                                    {{ t('message.xWhileScrolling') }}
+                                </p>
                             </fieldset>
                             <fieldset class="fieldset">
                                 <legend class="fieldset-legend">{{ t('message.yAxis') }}</legend>
@@ -459,8 +547,15 @@ async function submitMessage() {
                         <p class="text-xs text-base-content/70 mt-1">{{ t('message.positionSyntax') }}</p>
                     </details>
 
-                    <div class="mt-5">
-                        <button class="btn btn-primary send-btn" type="submit">{{ t('message.send') }}</button>
+                    <div class="mt-5 flex flex-wrap gap-2">
+                        <button class="btn btn-primary send-btn" type="submit">
+                            <i class="bi-broadcast" aria-hidden="true" />
+                            {{ t('message.send') }}
+                        </button>
+                        <button type="button" class="btn btn-outline" @click="clearText">
+                            <i class="bi-x-circle" aria-hidden="true" />
+                            {{ t('message.clear') }}
+                        </button>
                     </div>
                 </form>
             </div>
@@ -472,10 +567,12 @@ async function submitMessage() {
                 <input
                     v-model="newPresetName"
                     type="text"
-                    name="overall_alpha"
+                    name="preset_name"
                     class="input input-sm w-full"
+                    :placeholder="t('message.presetNamePlaceholder')"
                     required
                 />
+                <p class="fieldset-label whitespace-normal">{{ t('message.newPresetHelp') }}</p>
             </fieldset>
         </GenericModal>
 
@@ -483,6 +580,8 @@ async function submitMessage() {
             :show="showDeleteModal"
             :title="t('message.delPreset')"
             :text="`${t('message.delText')}: ${selected}?`"
+            :confirm-label="t('message.delPreset')"
+            variant="danger"
             :modal-action="deletePreset"
         />
     </div>

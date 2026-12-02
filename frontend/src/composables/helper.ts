@@ -4,7 +4,6 @@ import timezone from 'dayjs/plugin/timezone'
 dayjs.extend(utc)
 dayjs.extend(timezone)
 
-import { useConfig } from '@/stores/config'
 
 export const useHelper = () => {
     async function errMsg(resp: Response): Promise<string> {
