@@ -116,35 +116,40 @@ Backend:
 
 ## Phase 2 – channel settings
 
-- [ ] One draft per form, scoped save, unsaved bar, leave guard; "reinicia o
+- [x] One draft per form, scoped save, unsaved bar, leave guard; "reinicia o
       canal" badge on program format, VTT, loudness scope, recording, desktop.
-- [ ] Processing mode first on the Playout page, explaining folder / calendar
+- [x] Processing mode first on the Playout page, explaining folder / calendar
       (local folder) / fixed playlist (URL or .json).
-- [ ] Playlist section: hidden in folder mode; for calendar channels hide
+- [x] Playlist section: hidden in folder mode; for calendar channels hide
       day start, infinite and stop threshold, and present length as
       "Duração alvo ao gerar" (or move it into the generator).
-- [ ] `stop_threshold` only for fixed daily playlists; rewrite `generalHelp`.
-- [ ] Paths (`task.path`, `recording.path`) disabled for channel admins with
+- [x] `stop_threshold` only for fixed daily playlists; rewrite `generalHelp`.
+- [x] Paths (`task.path`, `recording.path`) disabled for channel admins with
       the reason (backend silently reverts them).
-- [ ] Task path hidden while the task is off.
-- [ ] VTT: dummy hidden while VTT is off; fields disabled without an enabled
+- [x] Task path hidden while the task is off.
+- [x] VTT: dummy hidden while VTT is off; fields disabled without an enabled
       HLS output (or moved into the HLS output).
-- [ ] Detect silence: playlist validation only.
-- [ ] Shuffle: relabel per mode (filler folder order in playlist mode).
-- [ ] Extensions vs extra extensions: one field or side by side.
-- [ ] Playlists path explains its three cases; disabled in folder mode.
-- [ ] Preview URL disabled when a MoQ output provides the preview.
-- [ ] Ingest log level moved to Logging; Ingest page removed.
-- [ ] Audio: regroup advanced fields (compressor, pause detection,
+- [x] Detect silence: playlist validation only.
+- [x] Shuffle: relabel per mode (filler folder order in playlist mode).
+- [x] Extensions vs extra extensions: one field or side by side.
+- [x] Playlists path explains its three cases; noted as unused in folder
+      mode (kept editable).
+- [x] Preview URL disabled when a MoQ output provides the preview.
+- [x] Ingest log level moved to Logging; Ingest page removed.
+- [x] Audio: regroup advanced fields (compressor, pause detection,
       normalisation, output correction); restart note on scope.
-- [ ] Recording: fields hidden while off; "0 = resolução do programa"; both
-      sizes or none; disabled source outputs marked.
-- [ ] Outputs: MoQ without muxer options and metadata; native HLS without
-      metadata, with its limits; second HLS output blocked with reason; HLS
-      muxer options as a list of allowed keys; "Variante da origem"; desktop
-      size as window size, disabled in fullscreen; disabled outputs collapsed;
-      HLS settings before Advanced; friendly codec names.
-- [ ] Translations: "Infinit", "Detect Silence", "Shuffle", 10 advanced audio
+- [x] Recording: fields hidden while off; "0 = resolução do programa";
+      disabled source outputs marked; path for global admins only.
+- [ ] Recording, still open: both sizes or none.
+- [x] Outputs: MoQ without muxer options and metadata; native HLS without
+      metadata; second HLS output blocked with reason; "Variante da origem";
+      disabled outputs collapsed; HLS settings before Advanced; remove asks;
+      stream URL required; program format moved here; `tune` of older
+      profiles shown as off and no longer filled in on open.
+- [ ] Outputs, still open: HLS muxer options as a list of allowed keys;
+      desktop size vs fullscreen (engine behaviour to confirm); friendly
+      codec names.
+- [x] Translations: "Infinit", "Detect Silence", "Shuffle", 10 advanced audio
       labels, HLS variant placeholders; "Lista de reprodução" vs "Playlist".
 
 ## Phase 3 – graphics, media and system
