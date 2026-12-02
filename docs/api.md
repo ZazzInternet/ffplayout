@@ -230,6 +230,32 @@ payloads, persistence, preparation limits and layer-state semantics, and
 | `GET` | `/api/log/{id}` | `GA, CA, U` | Read a log. Optional query parameters: `date`, `timezone`, `download`. |
 | `GET` | `/api/system/{id}` | `GA, CA, U` | Read system statistics for the channel. |
 
+### Prepared playlists and calendar
+
+See [Prepared Playlists and Calendar](/docs/playlist_calendar.md). Times are
+wall-clock times of the channel timezone, written as `YYYY-MM-DDTHH:MM:SS`.
+
+| Method | Endpoint | Access | Description |
+| --- | --- | --- | --- |
+| `GET` | `/api/library/{id}` | `GA, CA, U` | List the prepared playlists without their clips. |
+| `POST` | `/api/library/{id}` | `GA, CA, U` | Add a playlist: `{ "name": "...", "color": "#rrggbb", "looped": true, "program": [ ... ] }`. |
+| `GET` | `/api/library/{channel}/{id}` | `GA, CA, U` | Read a playlist with its clips. |
+| `PUT` | `/api/library/{channel}/{id}` | `GA, CA, U` | Replace a playlist. A playlist on air continues with the stored clips after the clip that is playing. |
+| `DELETE` | `/api/library/{channel}/{id}` | `GA, CA, U` | Delete a playlist and its calendar entries. |
+| `PUT` | `/api/library/{id}/default` | `GA, CA, U` | Set the default playlist: `{ "id": 3 }`, or `{ "id": null }` for none. |
+| `POST` | `/api/library/{id}/generate` | `GA, CA, U` | Generate clips from folders or a template. Returns the clips without storing them. |
+| `PUT` | `/api/library/{id}/import` | `GA, CA, U` | Read clips from a text or m3u file (multipart). Returns the clips without storing them. |
+| `GET` | `/api/schedule/{id}` | `GA, CA, U` | List the calendar entries. |
+| `POST` | `/api/schedule/{id}` | `GA, CA, U` | Add an entry: `{ "playlist_id": 3, "start_at": "...", "end_at": "...", "weekdays": [6, 7], "repeat_until": "YYYY-MM-DD", "hard_cut": true }`. |
+| `PUT` | `/api/schedule/{channel}/{id}` | `GA, CA, U` | Replace an entry. |
+| `DELETE` | `/api/schedule/{channel}/{id}` | `GA, CA, U` | Delete an entry. |
+| `GET` | `/api/schedule/{id}/timeline?from=...&to=...` | `GA, CA, U` | What is on air in a time span of at most 100 days, as segments of kind `schedule`, `default` or `filler`. |
+
+`weekdays` uses 1 for Monday to 7 for Sunday; an empty list is an entry that
+does not repeat. With `hard_cut` the clip on air is cut at the start and the
+end of the entry; without it the change waits for that clip to end. The
+playout status contains a `schedule` object that names the source on air.
+
 Playlist items identify advertisements with `"ad": true`. The field is omitted
 for regular content and defaults to `false` when absent. For compatibility,
 playlist input may still contain `"category": "advertisement"`; the server

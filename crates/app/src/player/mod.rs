@@ -5,5 +5,6 @@ pub mod input;
 pub mod output;
 mod process_diagnostics;
 pub(crate) mod restart;
+pub mod schedule;
 pub mod utils;
 pub mod web;

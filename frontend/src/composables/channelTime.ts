@@ -52,3 +52,13 @@ export function channelTime(zone: () => string, locale: () => string) {
 
     return { toInput, fromInput, format, formatRange }
 }
+
+/** The current wall-clock time of a channel, written as `YYYY-MM-DDTHH:mm:ss`. */
+export function channelWallClock(zone: string): string {
+    try {
+        return dayjs().tz(zone).format('YYYY-MM-DDTHH:mm:ss')
+    } catch {
+        // An unknown timezone must not break the calendar.
+        return dayjs().utc().format('YYYY-MM-DDTHH:mm:ss')
+    }
+}

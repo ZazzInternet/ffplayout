@@ -335,10 +335,13 @@ watch([i], () => {
 })
 
 const scheduled = useLivePlaylistSchedule(() => ({
+    // Only a playlist bound to the day says which clip a live input replaces;
+    // a prepared playlist plays one clip after the other at any time.
     active:
         playlistStore.ingestRuns &&
         playlistStore.playoutIsRunning &&
-        configStore.playoutSaved.processing.mode === 'playlist',
+        configStore.playoutSaved.processing.mode === 'playlist' &&
+        !configStore.usesCalendar,
     channel: configStore.channels[configStore.i]?.id,
     timezone: configStore.timezone,
     start: configStore.playoutSaved.playlist.startInSec,
@@ -428,6 +431,7 @@ function resetStatus() {
     playlistStore.ingestSlot = null
     playlistStore.ingestRuns = false
     playlistStore.paused = false
+    playlistStore.onAir = null
     playlistStore.ingestListenerId = null
     playlistStore.ingestListenerName = null
     playlistStore.ingestListenerBackend = null

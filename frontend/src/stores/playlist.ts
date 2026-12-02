@@ -1,22 +1,9 @@
-import dayjs from 'dayjs'
-import { isEqual } from 'es-toolkit/predicate'
-import { differenceWith } from 'es-toolkit/array'
-import { omit } from 'es-toolkit/object'
-import utc from 'dayjs/plugin/utc.js'
-import timezone from 'dayjs/plugin/timezone.js'
-
 import { defineStore } from 'pinia'
 
-import { authFetch } from '@/composables/authFetch'
-import { broadcastPosition, type ScheduledPlaylistPosition } from '@/composables/livePlaylistSchedule'
-import { i18n } from '@/i18n'
+import { type ScheduledPlaylistPosition } from '@/composables/livePlaylistSchedule'
 import { playlistOperations } from '@/composables/helper'
-import { useAuth } from '@/stores/auth'
-import { useIndex } from '@/stores/index'
 import { useConfig } from '@/stores/config'
-
-dayjs.extend(utc)
-dayjs.extend(timezone)
+import { useLibrary } from '@/stores/library'
 
 const { processPlaylist } = playlistOperations()
 
@@ -41,10 +28,13 @@ export const usePlaylist = defineStore('playlist', {
         playlist: [] as PlaylistItem[],
         savedContent: editedContent([]),
         isLoading: true,
-        listDate: dayjs().format('YYYY-MM-DD'),
+        /** Id of the prepared playlist in the editor; 0 while none is open. */
+        listId: 0,
         progressValue: 0,
         current: {} as PlaylistItem,
         currentIndex: 0,
+        /** Where the clip on air comes from; unset when no calendar decides it. */
+        onAir: null as OnAirSchedule | null,
         liveScheduledClip: undefined as ScheduledPlaylistPosition | undefined,
         ingestRuns: false,
         ingestInputs: [] as LiveInputStatus[],
@@ -59,13 +49,14 @@ export const usePlaylist = defineStore('playlist', {
         /** The filler is on air instead of the schedule; the outputs keep running. */
         paused: false,
         last_channel: 0,
-        firstLoad: true,
         scrollToItem: false,
     }),
 
     getters: {
         /** The playlist differs from what was last loaded from or saved to the server. */
         hasUnsavedChanges: (state) => editedContent(state.playlist) !== state.savedContent,
+        /** The playlist in the editor is the one on air. */
+        isOnAir: (state) => state.listId > 0 && state.playoutIsRunning && state.onAir?.playlist_id === state.listId,
     },
     actions: {
         /** Remember the current playlist as the state stored on the server. */
@@ -73,72 +64,55 @@ export const usePlaylist = defineStore('playlist', {
             this.savedContent = editedContent(this.playlist)
         },
 
-        async getPlaylist(date: string) {
-            const authStore = useAuth()
-            const configStore = useConfig()
-            const indexStore = useIndex()
-            const channel = configStore.channels[configStore.i]?.id
-            const infinite = configStore.playout.playlist.infinit
+        /** Empties the editor, for a channel without playlists. */
+        close() {
+            this.listId = 0
+            this.playlist = []
+            this.markSaved()
+        },
 
-            // An infinite playlist stays in the file of the day it was saved on.
-            // Asking for the current broadcast day makes the server answer with
-            // the playlist the playout runs, whatever date that file carries.
-            if (infinite) {
-                date = broadcastPosition(Date.now(), configStore.timezone, configStore.playout.playlist.startInSec).date
+        /** Opens a prepared playlist in the editor, replacing what is there. */
+        async open(id: number) {
+            const configStore = useConfig()
+            const channel = configStore.channels[configStore.i]?.id
+
+            if (!channel || !id) {
+                this.close()
+                return
             }
 
-            await authFetch<Playlist>(`/api/playlist/${channel}?date=${date}`, {
-                method: 'GET',
-                headers: authStore.authHeader,
-            })
-                .then((data: Playlist) => {
-                    if (data.program) {
-                        // Edit and save under the date of the file that was read.
-                        if (infinite && data.date) {
-                            date = data.date
-                            this.listDate = date
-                        }
+            this.isLoading = true
 
-                        const programData = processPlaylist(date, data.program, false)
+            try {
+                const stored = await useLibrary().read(channel, id)
 
-                        if (
-                            channel === this.last_channel &&
-                            this.playlist.length > 0 &&
-                            programData.length > 0 &&
-                            (this.playlist[0]?.date === date || configStore.playout.playlist.infinit) &&
-                            differenceWith(this.playlist, programData, (a, b) => {
-                                return isEqual(omit(a, ['uid']), omit(b, ['uid']))
-                            }).length > 0
-                        ) {
-                            indexStore.msgAlert('warning', i18n.t('player.unsavedProgram'), 3)
-                        } else {
-                            this.playlist = programData ?? []
-                            this.markSaved()
-                        }
-                    }
-                })
-                .catch((e) => {
-                    if (e.status >= 400) {
-                        indexStore.msgAlert('error', e.message, 5)
+                this.listId = stored.id
+                this.playlist = processPlaylist(stored.program ?? [], false)
+                this.markSaved()
+            } finally {
+                this.last_channel = channel
+                this.isLoading = false
+            }
+        },
 
-                        if (this.playlist[0]?.date !== date) {
-                            this.playlist = []
-                            this.markSaved()
-                            this.markSaved()
-                        }
-                    } else if (
-                        channel === this.last_channel &&
-                        this.playlist.length > 0 &&
-                        this.playlist[0]?.date === date
-                    ) {
-                        indexStore.msgAlert('warning', i18n.t('player.unsavedProgram'), 3)
-                    } else {
-                        this.playlist = []
-                        this.markSaved()
-                    }
-                })
+        /** Stores the clips in the editor; they go on air behind the clip that plays. */
+        async save() {
+            const configStore = useConfig()
+            const library = useLibrary()
+            const channel = configStore.channels[configStore.i]?.id
+            const settings = library.byId(this.listId)
 
-            this.last_channel = channel ?? 0
+            if (!channel || !settings) return
+
+            const program = processPlaylist(toPlain(this.playlist), true)
+
+            await library.update(
+                channel,
+                this.listId,
+                { name: settings.name, color: settings.color, looped: settings.looped },
+                program,
+            )
+            this.markSaved()
         },
 
         setStatus(item: PlayoutStatus) {
@@ -146,6 +120,7 @@ export const usePlaylist = defineStore('playlist', {
             this.paused = item.paused ?? false
             this.current = item.media
             this.currentIndex = item.index
+            this.onAir = item.schedule ?? null
             this.elapsedSec = item.elapsed
             this.ingestRuns = item.ingest
             this.ingestInputs = item.ingest_inputs ?? []
@@ -160,3 +135,8 @@ export const usePlaylist = defineStore('playlist', {
         },
     },
 })
+
+/** Reactive clips as plain objects, which is what cloning accepts. */
+function toPlain(playlist: PlaylistItem[]): PlaylistItem[] {
+    return JSON.parse(JSON.stringify(playlist))
+}

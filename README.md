@@ -26,6 +26,7 @@ Check the [releases](https://github.com/ffplayout/ffplayout/releases/latest) for
 - schedule [image/video graphics and lower thirds](docs/playlist_graphics.md) per playlist clip, with fades and repetitions (**experimental**)
 - overlay text, controllable through [web frontend](/frontend/)
 - loop playlist infinitely
+- prepare playlists ahead and put them on air with a [calendar](/docs/playlist_calendar.md): once or on weekdays, with a default playlist in between
 - [remote source](/docs/remote_source.md)
 - [web pages](/docs/web_pages.md) as playlist sources, with automated login and navigation
 - trim last clip, to get full 24 hours

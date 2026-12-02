@@ -217,44 +217,29 @@ export const playlistOperations = () => {
         return String(Date.now().toString(32) + Math.random().toString(16)).replace(/\./g, '')
     }
 
-    function processPlaylist(date: string, list: PlaylistItem[], forSave: boolean) {
-        const configStore = useConfig()
-
-        let begin = configStore.playout.playlist.startInSec
+    /**
+     * Prepares the clips of a playlist for the editor or for saving.
+     *
+     * In the editor every clip gets an id and the time it starts at, counted
+     * from the beginning of the playlist. For saving, the fields that only
+     * the editor needs are removed.
+     */
+    function processPlaylist(list: PlaylistItem[], forSave: boolean) {
+        let begin = 0
 
         const newList = []
 
         for (const item of list) {
-            if (configStore.playout.playlist.startInSec === begin) {
-                item.date = date
-            }
+            delete item.date
+            delete item.overtime
 
             if (forSave) {
-                delete item.date
-
                 if (!item.title) {
                     delete item.title
-                }
-
-                if (
-                    begin + (item.out - item.in) >
-                    configStore.playout.playlist.startInSec + configStore.playout.playlist.lengthInSec
-                ) {
-                    item.out =
-                        configStore.playout.playlist.startInSec + configStore.playout.playlist.lengthInSec - begin
                 }
             } else {
                 if (!item.uid) {
                     item.uid = genUID()
-                }
-
-                if (
-                    begin >= configStore.playout.playlist.startInSec + configStore.playout.playlist.lengthInSec &&
-                    !configStore.playout.playlist.infinit
-                ) {
-                    item.overtime = true
-                } else if (item.overtime) {
-                    delete item.overtime
                 }
 
                 item.begin = begin

@@ -1,34 +1,13 @@
 <script setup lang="ts">
-import dayjs from 'dayjs'
-import customParseFormat from 'dayjs/plugin/customParseFormat.js'
-import LocalizedFormat from 'dayjs/plugin/localizedFormat.js'
-import timezone from 'dayjs/plugin/timezone.js'
-import utc from 'dayjs/plugin/utc.js'
-import 'dayjs/locale/de'
-import 'dayjs/locale/en'
-import 'dayjs/locale/es'
-import 'dayjs/locale/pt-br'
-import 'dayjs/locale/ru'
-
-import { VueDatePicker } from '@vuepic/vue-datepicker'
-import { de, enUS, ptBR, ru, zhCN } from 'date-fns/locale'
-import '@vuepic/vue-datepicker/dist/main.css'
-
 // @ts-ignore
 import { Splitpanes, Pane } from 'splitpanes'
 
-import { computed, ref, onBeforeMount, onBeforeUnmount, onMounted, watch } from 'vue'
+import { computed, ref, onBeforeUnmount, onMounted, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { cloneDeep } from 'es-toolkit/object'
 import { useI18n } from 'vue-i18n'
 import { useWindowSize } from '@vueuse/core'
-import { storeToRefs } from 'pinia'
 import { useHead } from '@unhead/vue'
-
-dayjs.extend(customParseFormat)
-dayjs.extend(LocalizedFormat)
-dayjs.extend(timezone)
-dayjs.extend(utc)
 
 import PlayerControl from '@/components/player/PlayerControl.vue'
 import MediaBrowser from '@/components/MediaBrowser.vue'
@@ -39,16 +18,21 @@ import FileBrowserModal from '@/components/utils/FileBrowserModal.vue'
 import PlaylistGenerator from '@/components/player/PlaylistGenerator.vue'
 import VideoPlayer from '@/components/utils/VideoPlayer.vue'
 import TimePicker from '@/components/utils/TimePicker.vue'
-import SvgIcon from '@/components/utils/SvgIcon.vue'
+import PlaylistLibrary from '@/components/schedule/PlaylistLibrary.vue'
+import ScheduleCalendar from '@/components/schedule/ScheduleCalendar.vue'
+import ScheduleEntryModal from '@/components/schedule/ScheduleEntryModal.vue'
 
 import { authFetch } from '@/composables/authFetch'
+import { channelWallClock } from '@/composables/channelTime'
 import { browseChannelPaths } from '@/composables/fileBrowser'
 import { stringFormatter, playlistOperations } from '@/composables/helper'
 import { createFilePreviewUrl, storagePreviewPath } from '@/composables/fileAccess'
 import { randomId } from '@/composables/randomId'
 import { ingestDuration, ingestLabel, ingestPlaylistItem, ingestState, isIngestSource } from '@/composables/ingest'
+import { WALL_CLOCK, endOfDay, formatLength, wall } from '@/composables/scheduleCalendar'
 import { DEFAULT_WEB_DURATION, isWebSource, webPlaylistItem } from '@/composables/webPages'
 import { useIngest } from '@/stores/ingest'
+import { useLibrary, type ScheduleEntryDraft } from '@/stores/library'
 import { useWebPages } from '@/stores/webPages'
 import { useAuth } from '@/stores/auth'
 import { useIndex } from '@/stores/index'
@@ -56,7 +40,7 @@ import { useConfig } from '@/stores/config'
 import { useMedia } from '@/stores/media'
 import { usePlaylist } from '@/stores/playlist'
 
-const { locale, t } = useI18n()
+const { t } = useI18n()
 const { width } = useWindowSize({ initialWidth: 800 })
 const { mediaType } = stringFormatter()
 const { processPlaylist, genUID } = playlistOperations()
@@ -67,20 +51,103 @@ const indexStore = useIndex()
 const mediaStore = useMedia()
 const playlistStore = usePlaylist()
 
-const { listDate, firstLoad } = storeToRefs(usePlaylist())
+const library = useLibrary()
 
-const beforeDayStart = ref(false)
-const targetDate = ref(dayjs().tz(configStore.timezone).format('YYYY-MM-DD'))
-const playlistTable = ref()
 const editId = ref(-1)
 const textFile = ref()
-const lang = ref()
+
+const TAB_KEY = 'player-tab'
+
+type Tab = 'schedule' | 'playlists'
+
+function savedTab(): Tab {
+    try {
+        return localStorage.getItem(TAB_KEY) === 'playlists' ? 'playlists' : 'schedule'
+    } catch {
+        return 'schedule'
+    }
+}
+
+const tab = ref<Tab>(savedTab())
+const channelId = computed(() => configStore.channels[configStore.i]?.id)
+const editedPlaylist = computed(() => library.byId(playlistStore.listId))
+const editedLength = computed(() =>
+    playlistStore.playlist.reduce((sum, item) => sum + Math.max(0, item.out - item.in), 0),
+)
+
+watch(tab, (value) => {
+    try {
+        localStorage.setItem(TAB_KEY, value)
+    } catch {
+        // The tab is only remembered where storage is allowed.
+    }
+})
+
+/** Shows a playlist in the editor, unless edits of another one would be lost. */
+async function selectPlaylist(id: number) {
+    if (id === playlistStore.listId && id !== 0) return
+    if (playlistStore.hasUnsavedChanges && !window.confirm(t('player.leaveUnsaved'))) return
+
+    try {
+        await playlistStore.open(id)
+    } catch (error) {
+        indexStore.msgAlert('error', error instanceof Error ? error.message : String(error), 4)
+    }
+}
+
+function openInEditor(id: number) {
+    tab.value = 'playlists'
+    selectPlaylist(id)
+}
+
+/** Reads playlists and calendar of the channel and opens a playlist in the editor. */
+async function loadLibrary() {
+    if (!channelId.value || !configStore.usesCalendar) return
+
+    const sameChannel = library.channel === channelId.value && playlistStore.last_channel === channelId.value
+
+    try {
+        await library.load(channelId.value)
+    } catch (error) {
+        indexStore.msgAlert('error', error instanceof Error ? error.message : String(error), 4)
+        return
+    }
+
+    // Edits that were not saved stay in the editor when the page is opened again.
+    if (sameChannel && library.byId(playlistStore.listId)) {
+        playlistStore.isLoading = false
+        return
+    }
+
+    const first = library.byId(playlistStore.onAir?.playlist_id) ?? library.defaultPlaylist ?? library.playlists[0]
+
+    await playlistStore.open(first?.id ?? 0).catch(() => playlistStore.close())
+}
+
+onMounted(loadLibrary)
+watch([channelId, () => configStore.usesCalendar], loadLibrary)
+
+// The calendar entry that is created or changed in the dialog.
+const entryDraft = ref<ScheduleEntryDraft | null>(null)
+
+/** Puts a playlist into the calendar: from now until midnight, or tomorrow afternoon. */
+function schedulePlaylist(id: number, now: boolean) {
+    const current = channelWallClock(configStore.channelTimezone)
+    const start = now ? current : wall(current).add(1, 'day').hour(14).minute(0).second(0).format(WALL_CLOCK)
+
+    entryDraft.value = {
+        playlist_id: id,
+        start_at: start,
+        end_at: now ? endOfDay(current) : wall(start).add(3, 'hour').format(WALL_CLOCK),
+        weekdays: [],
+        repeat_until: null,
+        hard_cut: true,
+    }
+}
 
 const showPreviewModal = ref(false)
 const showSourceModal = ref(false)
 const showImportModal = ref(false)
-const showCopyModal = ref(false)
-const showDeleteModal = ref(false)
 const showPlaylistGenerator = ref(false)
 const showWebModal = ref(false)
 
@@ -120,7 +187,7 @@ function addIngestInput(add: boolean) {
     if (!add || !input || ingestSlotDuration.value <= 0) return
 
     playlistStore.playlist.push(ingestPlaylistItem(input, ingestSlotDuration.value, randomId()))
-    processPlaylist(listDate.value, playlistStore.playlist, false)
+    processPlaylist(playlistStore.playlist, false)
 }
 
 const previewName = ref('')
@@ -230,23 +297,6 @@ watch(
     },
 )
 
-switch (locale.value) {
-    case 'de':
-        lang.value = de
-        break
-    case 'pt-br':
-        lang.value = ptBR
-        break
-    case 'ru':
-        lang.value = ru
-        break
-    case 'zh':
-        lang.value = zhCN
-        break
-    default:
-        lang.value = enUS
-}
-
 useHead({
     title: computed(() => t('button.player')),
     bodyAttrs: {
@@ -256,25 +306,6 @@ useHead({
             return ''
         }),
     },
-})
-
-onBeforeMount(() => {
-    const currentTime = dayjs().tz(configStore.timezone)
-
-    if (
-        firstLoad.value &&
-        currentTime.format('YYYY-MM-DD') === playlistStore.listDate &&
-        currentTime.format('HH:mm:ss') > '00:00:00' &&
-        currentTime.format('HH:mm:ss') < configStore.playout.playlist.day_start
-    ) {
-        listDate.value = dayjs(playlistStore.listDate).subtract(1, 'day').format('YYYY-MM-DD')
-        beforeDayStart.value = true
-    }
-
-    if (configStore.onetimeInfo && configStore.playout.playlist.infinit) {
-        indexStore.msgAlert('warning', t('player.infinitInfo'), 7)
-        configStore.onetimeInfo = false
-    }
 })
 
 function closeGenerator() {
@@ -315,7 +346,7 @@ function addWebPage(add: boolean) {
     if (!add || !page || webDuration.value <= 0) return
 
     playlistStore.playlist.push(webPlaylistItem(page, webDuration.value, randomId()))
-    processPlaylist(listDate.value, playlistStore.playlist, false)
+    processPlaylist(playlistStore.playlist, false)
 }
 
 async function setPreviewData(path: string) {
@@ -421,7 +452,7 @@ function processSource(process: boolean) {
             playlistStore.playlist[editId.value] = newSource.value
         }
 
-        processPlaylist(listDate.value, playlistStore.playlist, false)
+        processPlaylist(playlistStore.playlist, false)
     }
 
     editId.value = -1
@@ -452,25 +483,6 @@ function editPlaylistItem(i: number) {
     showSourceModal.value = true
 }
 
-function loopClips() {
-    const tempList = []
-    let length = 0
-
-    while (length < configStore.playlistLength && playlistStore.playlist.length > 0) {
-        for (const item of playlistStore.playlist) {
-            if (length < configStore.playlistLength) {
-                item.uid = genUID()
-                tempList.push(cloneDeep(item))
-                length += item.out - item.in
-            } else {
-                break
-            }
-        }
-    }
-
-    playlistStore.playlist = processPlaylist(listDate.value, tempList, false)
-}
-
 function onFileChange(evt: any) {
     const files = evt.target.files || evt.dataTransfer.files
 
@@ -484,72 +496,29 @@ function onFileChange(evt: any) {
 async function importPlaylist(imp: boolean) {
     showImportModal.value = false
 
-    if (imp) {
-        if (!textFile.value || !textFile.value[0]) {
-            return
-        }
-
+    if (imp && textFile.value?.[0]) {
         const formData = new FormData()
         formData.append(textFile.value[0].name, textFile.value[0])
 
         playlistStore.isLoading = true
-        await authFetch<any>(
-            `/api/file/${configStore.channels[configStore.i]?.id}/import?file=${encodeURIComponent(textFile.value[0].name)}&date=${
-                listDate.value
-            }`,
-            {
+
+        try {
+            // The clips are added to the editor and stored with the next save.
+            const program = await authFetch<PlaylistItem[]>(`/api/library/${channelId.value}/import`, {
                 method: 'PUT',
-                headers: authStore.authHeader,
                 body: formData,
-            },
-        )
-            .then(async (response) => {
-                indexStore.msgAlert('success', response, 2)
-                await playlistStore.getPlaylist(listDate.value)
             })
-            .catch((e: string) => {
-                indexStore.msgAlert('error', e, 4)
-            })
+
+            playlistStore.playlist.push(...program)
+            processPlaylist(playlistStore.playlist, false)
+            indexStore.msgAlert('success', t('player.importDone', { count: program.length }), 2)
+        } catch (error) {
+            indexStore.msgAlert('error', error instanceof Error ? error.message : String(error), 4)
+        }
     }
 
     playlistStore.isLoading = false
     textFile.value = null
-}
-
-async function savePlaylist(save: boolean) {
-    showCopyModal.value = false
-
-    if (save) {
-        if (playlistStore.playlist.length === 0) {
-            return
-        }
-
-        const saveList = processPlaylist(listDate.value, cloneDeep(playlistStore.playlist), true)
-
-        await authFetch<any>(`/api/playlist/${configStore.channels[configStore.i]?.id}`, {
-            method: 'POST',
-            headers: { ...configStore.contentType, ...authStore.authHeader },
-            body: JSON.stringify({
-                channel: configStore.channels[configStore.i]?.name,
-                date: targetDate.value,
-                program: saveList,
-            }),
-        })
-            .then((response: any) => {
-                indexStore.msgAlert('success', response, 2)
-
-                if (targetDate.value === listDate.value) {
-                    playlistStore.markSaved()
-                }
-            })
-            .catch((e: any) => {
-                if (e.status === 409) {
-                    indexStore.msgAlert('warning', e.message, 2)
-                } else {
-                    indexStore.msgAlert('error', e, 4)
-                }
-            })
-    }
 }
 
 // Everything the playlist can show is added from one menu.
@@ -574,225 +543,254 @@ function pickAdd(open: () => unknown) {
 const saving = ref(false)
 
 async function saveCurrent() {
-    if (saving.value) return
+    if (saving.value || !playlistStore.listId) return
 
     saving.value = true
-    targetDate.value = listDate.value
 
     try {
-        await savePlaylist(true)
+        await playlistStore.save()
+        indexStore.msgAlert('success', t('player.saveDone'), 2)
+    } catch (error) {
+        indexStore.msgAlert('error', error instanceof Error ? error.message : String(error), 4)
     } finally {
         saving.value = false
     }
 }
 
-function discardChanges() {
-    playlistStore.playlist.length = 0
-    playlistTable.value?.getPlaylist()
+async function discardChanges() {
+    const id = playlistStore.listId
+
+    playlistStore.close()
+    await playlistStore.open(id).catch(() => playlistStore.close())
 }
 
 // Saving is what puts the edits on air, so it gets the usual shortcut too.
 function saveShortcut(event: KeyboardEvent) {
     if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 's') return
-    if (configStore.playout.processing.mode !== 'playlist') return
+    if (!configStore.usesCalendar || tab.value !== 'playlists') return
 
     event.preventDefault()
 
-    if (playlistStore.hasUnsavedChanges && playlistStore.playlist.length > 0) saveCurrent()
+    if (playlistStore.hasUnsavedChanges) saveCurrent()
 }
 
 onMounted(() => window.addEventListener('keydown', saveShortcut))
 onBeforeUnmount(() => window.removeEventListener('keydown', saveShortcut))
-
-async function deletePlaylist(del: boolean) {
-    showDeleteModal.value = false
-
-    if (del) {
-        await authFetch(`/api/playlist/${configStore.channels[configStore.i]?.id}/${listDate.value}`, {
-            method: 'DELETE',
-            headers: { ...configStore.contentType, ...authStore.authHeader },
-        })
-            .then(() => {
-                playlistStore.playlist = []
-                playlistStore.markSaved()
-                indexStore.msgAlert('warning', t('player.deleteSuccess'), 2)
-            })
-            .catch((e) => {
-                indexStore.msgAlert('error', e instanceof Error ? e.message : String(e), 4)
-            })
-    }
-}
 </script>
 <template>
     <div class="h-full">
         <PlayerControl />
-        <div class="flex justify-end p-1">
-            <div class="h-8 flex">
-                <div class="text-warning flex-none flex justify-end p-2">
-                    <div
-                        v-if="firstLoad && beforeDayStart"
-                        class="tooltip tooltip-right tooltip-warning"
-                        :data-tip="t('player.dateYesterday')"
-                    >
-                        <SvgIcon name="warning" />
-                    </div>
-                </div>
-                <VueDatePicker
-                    v-if="!configStore.playout.playlist.infinit && configStore.playout.processing.mode !== 'folder'"
-                    v-model="listDate"
-                    :hide-navigation="['time']"
-                    :action-row="{ showCancel: false, showSelect: false, showPreview: false }"
-                    :formats="{ day: 'dd', input: 'EEEE dd. LLL yyyy' }"
-                    :time-config="{ enableTimePicker: false }"
-                    model-type="yyyy-MM-dd"
-                    auto-apply
-                    class="rounded border border-base-content/30"
-                    :locale="lang"
-                    :dark="indexStore.darkMode"
-                    :ui="{ input: 'input input-sm text-right pe-3!' }"
-                    required
-                    @update:model-value=";((beforeDayStart = false), (firstLoad = false))"
-                />
-            </div>
-        </div>
-        <div class="p-1 min-h-65 h-[calc(100vh-800px)] xl:h-[calc(100vh-480px)]">
-            <Splitpanes
-                v-if="configStore.playout.processing.mode === 'playlist'"
-                class="border border-base-content/30 rounded-sm shadow"
-            >
-                <Pane
-                    v-if="width > 739"
-                    class="relative h-full bg-base-300! rounded-s"
-                    min-size="0"
-                    max-size="80"
-                    size="24"
-                >
-                    <MediaBrowser :preview="previewBrowserFile" />
-                </Pane>
-                <pane>
-                    <PlaylistTable ref="playlistTable" :edit-item="editPlaylistItem" :preview="setPreviewData" />
-                </pane>
-            </Splitpanes>
-            <div v-else class="h-full border border-b-2 border-base-content/30 rounded-sm shadow">
+
+        <!-- A folder plays what is in it; there is nothing to prepare or to schedule. -->
+        <div
+            v-if="configStore.playout.processing.mode !== 'playlist'"
+            class="p-1 min-h-65 h-[calc(100vh-800px)] xl:h-[calc(100vh-480px)]"
+        >
+            <div class="h-full border border-b-2 border-base-content/30 rounded-sm shadow">
                 <MediaBrowser :preview="previewBrowserFile" />
             </div>
         </div>
 
-        <div
-            v-if="configStore.playout.processing.mode === 'playlist'"
-            class="flex min-h-16 flex-wrap items-center gap-2 p-3"
-        >
-            <!-- One entry point for everything that can be added; it opens on hover, focus and click. -->
-            <div class="dropdown dropdown-top dropdown-hover">
-                <button type="button" tabindex="0" class="btn btn-sm btn-primary" aria-haspopup="menu">
-                    <i class="bi-plus-lg" aria-hidden="true" />
-                    {{ t('player.add') }}
-                    <i class="bi-chevron-up text-xs" aria-hidden="true" />
-                </button>
-                <ul
-                    tabindex="-1"
-                    role="menu"
-                    class="dropdown-content menu z-20 w-72 rounded-box border border-base-content/20 bg-base-100 p-2 shadow-xl"
-                >
-                    <li v-for="option in addOptions" :key="option.label" role="none">
-                        <button type="button" role="menuitem" class="items-start gap-3" @click="pickAdd(option.open)">
-                            <i class="mt-0.5 text-lg" :class="option.icon" aria-hidden="true" />
-                            <span class="flex min-w-0 flex-col text-left">
-                                <span class="font-bold">{{ t(option.label) }}</span>
-                                <span class="text-xs whitespace-normal text-base-content/70">
-                                    {{ t(option.help) }}
-                                </span>
-                            </span>
-                        </button>
-                    </li>
-                </ul>
-            </div>
-            <div class="join">
-                <button
-                    class="btn btn-sm join-item"
-                    :title="t('player.import')"
-                    :aria-label="t('player.import')"
-                    @click="showImportModal = true"
-                >
-                    <i class="bi-file-earmark-arrow-up" aria-hidden="true" />
-                    <span class="hidden xl:inline">{{ t('player.importShort') }}</span>
-                </button>
-                <button
-                    class="btn btn-sm join-item"
-                    :title="t('player.generate')"
-                    :aria-label="t('player.generate')"
-                    @click="(mediaStore.getTree('', true), (showPlaylistGenerator = true))"
-                >
-                    <i class="bi-magic" aria-hidden="true" />
-                    <span class="hidden xl:inline">{{ t('player.generateShort') }}</span>
-                </button>
-                <button
-                    v-if="!configStore.playout.playlist.infinit"
-                    class="btn btn-sm join-item"
-                    :title="t('player.loop')"
-                    :aria-label="t('player.loop')"
-                    @click="loopClips()"
-                >
-                    <i class="bi-repeat" aria-hidden="true" />
-                    <span class="hidden xl:inline">{{ t('player.loopShort') }}</span>
-                </button>
-            </div>
-            <div class="join">
-                <button
-                    class="btn btn-sm join-item"
-                    :title="t('player.copy')"
-                    :aria-label="t('player.copy')"
-                    @click="showCopyModal = true"
-                >
-                    <i class="bi-calendar-plus" aria-hidden="true" />
-                    <span class="hidden xl:inline">{{ t('player.copyShort') }}</span>
-                </button>
-                <button
-                    class="btn btn-sm join-item hover:btn-error"
-                    :title="t('player.deletePlaylist')"
-                    :aria-label="t('player.deletePlaylist')"
-                    @click="showDeleteModal = true"
-                >
-                    <i class="bi-trash" aria-hidden="true" />
-                    <span class="hidden xl:inline">{{ t('player.delete') }}</span>
-                </button>
+        <p v-else-if="!configStore.usesCalendar" class="alert m-2 text-sm">
+            <i class="bi-info-circle" aria-hidden="true" />
+            {{ t('schedule.fixedPlaylist') }}
+        </p>
+
+        <template v-else>
+            <div class="flex flex-wrap items-center gap-2 px-2 pt-2">
+                <div role="tablist" class="tabs tabs-box tabs-sm">
+                    <button
+                        role="tab"
+                        class="tab gap-1.5"
+                        :class="{ 'tab-active': tab === 'schedule' }"
+                        :aria-selected="tab === 'schedule'"
+                        @click="tab = 'schedule'"
+                    >
+                        <i class="bi-calendar-week" aria-hidden="true" />
+                        {{ t('schedule.tab') }}
+                    </button>
+                    <button
+                        role="tab"
+                        class="tab gap-1.5"
+                        :class="{ 'tab-active': tab === 'playlists' }"
+                        :aria-selected="tab === 'playlists'"
+                        @click="tab = 'playlists'"
+                    >
+                        <i class="bi-collection-play" aria-hidden="true" />
+                        {{ t('library.tab') }}
+                        <span
+                            v-if="playlistStore.hasUnsavedChanges"
+                            class="size-2 rounded-full bg-warning"
+                            :title="t('player.unsavedHint')"
+                        />
+                    </button>
+                </div>
+                <span class="hidden text-xs text-base-content/60 lg:inline">
+                    {{ t(tab === 'schedule' ? 'schedule.intro' : 'library.intro') }}
+                </span>
             </div>
 
-            <div class="ms-auto flex flex-wrap items-center justify-end gap-2">
-                <span
-                    v-if="playlistStore.hasUnsavedChanges"
-                    class="flex items-center gap-1.5 text-sm font-semibold text-warning"
-                    role="status"
-                >
-                    <i class="bi-exclamation-circle-fill" aria-hidden="true" />
-                    {{ t('player.unsavedHint') }}
-                </span>
-                <button
-                    v-if="playlistStore.hasUnsavedChanges"
-                    class="btn btn-sm btn-ghost"
-                    :title="t('player.reset')"
-                    @click="discardChanges"
-                >
-                    <i class="bi-arrow-counterclockwise" aria-hidden="true" />
-                    {{ t('player.discard') }}
-                </button>
-                <button
-                    class="btn btn-sm"
-                    :class="playlistStore.hasUnsavedChanges ? 'btn-warning save-attention' : 'btn-outline'"
-                    :title="`${t('player.save')} (Ctrl+S)`"
-                    :disabled="saving || playlistStore.playlist.length === 0"
-                    @click="saveCurrent"
-                >
-                    <span v-if="saving" class="loading loading-spinner loading-xs" aria-hidden="true" />
-                    <i
-                        v-else
-                        :class="playlistStore.hasUnsavedChanges ? 'bi-cloud-arrow-up-fill' : 'bi-check2-circle'"
-                        aria-hidden="true"
-                    />
-                    {{ t(playlistStore.hasUnsavedChanges ? 'player.saveChanges' : 'player.saved') }}
-                </button>
-            </div>
-        </div>
+            <ScheduleCalendar
+                v-if="tab === 'schedule'"
+                @add="entryDraft = $event"
+                @edit="entryDraft = $event"
+                @open-playlist="openInEditor"
+            />
+
+            <template v-else>
+                <div class="grid gap-1 p-1 lg:grid-cols-[14rem_minmax(0,1fr)] lg:h-[max(26rem,calc(100vh-520px))]">
+                    <div class="max-h-56 overflow-hidden rounded-sm border border-base-content/30 shadow lg:max-h-none">
+                        <PlaylistLibrary @select="selectPlaylist" @schedule="schedulePlaylist" />
+                    </div>
+
+                    <div
+                        v-if="!editedPlaylist"
+                        class="flex min-h-65 flex-col items-center justify-center gap-3 rounded-sm border border-base-content/30 p-6 text-center shadow"
+                    >
+                        <i class="bi-collection-play text-5xl text-base-content/30" aria-hidden="true" />
+                        <p class="max-w-md text-sm text-base-content/70">{{ t('library.emptyEditor') }}</p>
+                    </div>
+
+                    <div v-else class="flex min-h-65 min-w-0 flex-col gap-1 h-[26rem] lg:h-auto">
+                        <div
+                            class="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-sm border border-base-content/30 bg-base-100 px-3 py-1.5 text-sm shadow"
+                        >
+                            <span
+                                class="size-3 shrink-0 rounded-full"
+                                :style="{ backgroundColor: editedPlaylist.color }"
+                                aria-hidden="true"
+                            />
+                            <span class="truncate font-bold">{{ editedPlaylist.name }}</span>
+                            <span v-if="editedPlaylist.is_default" class="badge badge-warning badge-sm gap-1">
+                                <i class="bi-star-fill" aria-hidden="true" />
+                                {{ t('library.isDefault') }}
+                            </span>
+                            <span v-if="playlistStore.isOnAir" class="badge badge-error badge-sm font-bold text-white">
+                                {{ t('schedule.onAir') }}
+                            </span>
+                            <span class="text-xs text-base-content/70">
+                                <i :class="editedPlaylist.looped ? 'bi-repeat' : 'bi-1-circle'" aria-hidden="true" />
+                                {{ t(editedPlaylist.looped ? 'library.looped' : 'library.once') }} ·
+                                {{ t('library.clips', { count: playlistStore.playlist.length }) }} ·
+                                {{ formatLength(editedLength) }}
+                            </span>
+                            <span class="flex-1" />
+                            <button class="btn btn-xs" @click="schedulePlaylist(editedPlaylist.id, true)">
+                                <i class="bi-lightning-charge-fill" aria-hidden="true" />
+                                {{ t('library.playNow') }}
+                            </button>
+                            <button class="btn btn-xs" @click="schedulePlaylist(editedPlaylist.id, false)">
+                                <i class="bi-calendar-plus" aria-hidden="true" />
+                                {{ t('library.schedule') }}
+                            </button>
+                        </div>
+                        <Splitpanes class="min-h-0 flex-1 border border-base-content/30 rounded-sm shadow">
+                            <Pane
+                                v-if="width > 739"
+                                class="relative h-full bg-base-300! rounded-s"
+                                min-size="0"
+                                max-size="80"
+                                size="22"
+                            >
+                                <MediaBrowser :preview="previewBrowserFile" />
+                            </Pane>
+                            <pane>
+                                <PlaylistTable :edit-item="editPlaylistItem" :preview="setPreviewData" />
+                            </pane>
+                        </Splitpanes>
+                    </div>
+                </div>
+
+                <div v-if="editedPlaylist" class="flex min-h-16 flex-wrap items-center gap-2 p-3">
+                    <!-- One entry point for everything that can be added; it opens on hover, focus and click. -->
+                    <div class="dropdown dropdown-top dropdown-hover">
+                        <button type="button" tabindex="0" class="btn btn-sm btn-primary" aria-haspopup="menu">
+                            <i class="bi-plus-lg" aria-hidden="true" />
+                            {{ t('player.add') }}
+                            <i class="bi-chevron-up text-xs" aria-hidden="true" />
+                        </button>
+                        <ul
+                            tabindex="-1"
+                            role="menu"
+                            class="dropdown-content menu z-20 w-72 rounded-box border border-base-content/20 bg-base-100 p-2 shadow-xl"
+                        >
+                            <li v-for="option in addOptions" :key="option.label" role="none">
+                                <button
+                                    type="button"
+                                    role="menuitem"
+                                    class="items-start gap-3"
+                                    @click="pickAdd(option.open)"
+                                >
+                                    <i class="mt-0.5 text-lg" :class="option.icon" aria-hidden="true" />
+                                    <span class="flex min-w-0 flex-col text-left">
+                                        <span class="font-bold">{{ t(option.label) }}</span>
+                                        <span class="text-xs whitespace-normal text-base-content/70">
+                                            {{ t(option.help) }}
+                                        </span>
+                                    </span>
+                                </button>
+                            </li>
+                        </ul>
+                    </div>
+                    <div class="join">
+                        <button
+                            class="btn btn-sm join-item"
+                            :title="t('player.import')"
+                            :aria-label="t('player.import')"
+                            @click="showImportModal = true"
+                        >
+                            <i class="bi-file-earmark-arrow-up" aria-hidden="true" />
+                            <span class="hidden xl:inline">{{ t('player.importShort') }}</span>
+                        </button>
+                        <button
+                            class="btn btn-sm join-item"
+                            :title="t('player.generate')"
+                            :aria-label="t('player.generate')"
+                            @click="(mediaStore.getTree('', true), (showPlaylistGenerator = true))"
+                        >
+                            <i class="bi-magic" aria-hidden="true" />
+                            <span class="hidden xl:inline">{{ t('player.generateShort') }}</span>
+                        </button>
+                    </div>
+                    <div class="ms-auto flex flex-wrap items-center justify-end gap-2">
+                        <span
+                            v-if="playlistStore.hasUnsavedChanges"
+                            class="flex items-center gap-1.5 text-sm font-semibold text-warning"
+                            role="status"
+                        >
+                            <i class="bi-exclamation-circle-fill" aria-hidden="true" />
+                            {{ t('player.unsavedHint') }}
+                        </span>
+                        <button
+                            v-if="playlistStore.hasUnsavedChanges"
+                            class="btn btn-sm btn-ghost"
+                            :title="t('player.reset')"
+                            @click="discardChanges"
+                        >
+                            <i class="bi-arrow-counterclockwise" aria-hidden="true" />
+                            {{ t('player.discard') }}
+                        </button>
+                        <button
+                            class="btn btn-sm"
+                            :class="playlistStore.hasUnsavedChanges ? 'btn-warning save-attention' : 'btn-outline'"
+                            :title="`${t('player.save')} (Ctrl+S)`"
+                            :disabled="saving || !playlistStore.hasUnsavedChanges"
+                            @click="saveCurrent"
+                        >
+                            <span v-if="saving" class="loading loading-spinner loading-xs" aria-hidden="true" />
+                            <i
+                                v-else
+                                :class="playlistStore.hasUnsavedChanges ? 'bi-cloud-arrow-up-fill' : 'bi-check2-circle'"
+                                aria-hidden="true"
+                            />
+                            {{ t(playlistStore.hasUnsavedChanges ? 'player.saveChanges' : 'player.saved') }}
+                        </button>
+                    </div>
+                </div>
+            </template>
+        </template>
+
+        <ScheduleEntryModal :entry="entryDraft" @close="entryDraft = null" />
 
         <GenericModal
             :show="showPreviewModal"
@@ -804,24 +802,6 @@ async function deletePlaylist(del: boolean) {
                 <VideoPlayer v-if="isVideo && previewSource" :src="previewSource.src" :type="previewSource.type" />
                 <img v-else :src="previewUrl" class="img-fluid" :alt="previewName" />
             </div>
-        </GenericModal>
-
-        <GenericModal :show="showCopyModal" :title="t('player.copyTo')" :modal-action="savePlaylist">
-            <VueDatePicker
-                v-model="targetDate"
-                :clearable="false"
-                :hide-navigation="['time']"
-                :action-row="{ showCancel: false, showSelect: false, showPreview: false }"
-                :formats="{ day: 'dd', input: 'EEEE dd. LLL yyyy' }"
-                :time-config="{ enableTimePicker: false }"
-                model-type="yyyy-MM-dd"
-                auto-apply
-                class="rounded border border-base-content/30"
-                :locale="lang"
-                :dark="indexStore.darkMode"
-                :ui="{ input: 'input input-sm w-full text-right pe-3' }"
-                required
-            />
         </GenericModal>
 
         <GenericModal
@@ -1006,12 +986,6 @@ async function deletePlaylist(del: boolean) {
 
         <GenericModal :show="showImportModal" :title="t('player.import')" :modal-action="importPlaylist">
             <input type="file" class="file-input file-input-sm w-full" multiple @change="onFileChange" />
-        </GenericModal>
-
-        <GenericModal :show="showDeleteModal" :title="t('player.deletePlaylist')" :modal-action="deletePlaylist">
-            <span>
-                {{ t('player.deleteFrom') }} <strong>{{ listDate }}</strong>
-            </span>
         </GenericModal>
 
         <PlaylistGenerator v-if="showPlaylistGenerator" :close="closeGenerator" />

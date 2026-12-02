@@ -38,7 +38,20 @@ export const useConfig = defineStore('config', {
         restartInterrupts: true,
     }),
 
-    getters: {},
+    getters: {
+        /**
+         * The channel plays its prepared playlists by calendar. A playlist
+         * address or a single playlist file is a fixed setup without an editor.
+         */
+        usesCalendar: (state) => {
+            const playlists = state.channels[state.i]?.playlists ?? ''
+            const fixed = /^[a-z][a-z0-9+.-]*:\/\//i.test(playlists) || /\.json$/i.test(playlists)
+
+            return state.playoutSaved.processing?.mode === 'playlist' && !fixed
+        },
+        /** Timezone of the selected channel; calendar times are told in it. */
+        channelTimezone: (state) => state.channels[state.i]?.timezone ?? state.timezone,
+    },
     actions: {
         async configInit(channelId?: number) {
             const authStore = useAuth()

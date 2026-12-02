@@ -721,7 +721,10 @@ pub(crate) fn web_geometry(config: &PlayoutConfig) -> web::Geometry {
 async fn upcoming_web_page(manager: &ChannelManager, config: &PlayoutConfig) -> Option<i32> {
     let index = manager.current_index.load(Ordering::SeqCst);
     let list = manager.current_list.lock().await;
-    let next = upcoming_index(index, list.len(), config.playlist.infinit)?;
+    // A prepared playlist that follows its own end is known, like an
+    // infinite one; whether it does is settled when its last clip ended.
+    let starts_over = config.playlist.infinit || manager.schedule.is_active();
+    let next = upcoming_index(index, list.len(), starts_over)?;
 
     web_page_id(&list[next].source)
 }

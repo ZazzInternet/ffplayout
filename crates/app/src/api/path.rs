@@ -66,6 +66,16 @@ pub fn routes() -> Router<AppState> {
                 )
                 .route("/file/{id}/import", put(import_playlist))
                 .route("/file/{id}/access-token", post(create_file_access_token))
+                .route("/library/{id}", get(get_library).post(add_library_playlist))
+                .route("/library/{id}/default", put(set_default_library_playlist))
+                .route("/library/{id}/generate", post(generate_library_program))
+                .route("/library/{id}/import", put(import_library_program))
+                .route(
+                    "/library/{channel}/{id}",
+                    get(get_library_playlist)
+                        .put(update_library_playlist)
+                        .delete(delete_library_playlist),
+                )
                 .route("/log/{id}", get(get_log))
                 .route("/playlist/{id}", get(get_playlist))
                 .route("/playlist/{id}", post(save_playlist))
@@ -89,6 +99,12 @@ pub fn routes() -> Router<AppState> {
                 )
                 .route("/presets/{id}", post(add_preset))
                 .route("/program/{id}", get(get_program))
+                .route("/schedule/{id}", get(get_schedule).post(add_schedule_entry))
+                .route("/schedule/{id}/timeline", get(get_schedule_timeline))
+                .route(
+                    "/schedule/{channel}/{id}",
+                    put(update_schedule_entry).delete(delete_schedule_entry),
+                )
                 .route("/setup", get(get_setup_status).post(complete_setup))
                 .route("/system/{id}", get(get_system_stat))
                 .route("/user", get(get_user))

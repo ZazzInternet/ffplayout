@@ -7,6 +7,7 @@ use serde_json::Value;
 use sqlx::{FromRow, Pool, Row, Sqlite, sqlite::SqliteRow, types::Json};
 
 mod config_dump;
+mod playlist;
 mod web_page;
 
 use crate::{
@@ -20,6 +21,7 @@ use crate::{
 };
 
 pub use config_dump::{ConfigDump, SettingsRow};
+pub use playlist::{PlaylistSummary, ScheduleEntry, StoredPlaylist, program_length};
 pub use web_page::{
     WEB_SOURCE_SCHEME, WebPage, WebStep, WebStepAction, is_web_source, web_page_id,
 };

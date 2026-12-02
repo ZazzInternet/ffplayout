@@ -140,16 +140,13 @@ async function generatePlaylist() {
         body.shuffle = simpleShuffle.value
     }
 
-    await authFetch<any>(
-        `/api/playlist/${configStore.channels[configStore.i]?.id}/generate/${playlistStore.listDate}`,
-        {
-            method: 'POST',
-            headers: { ...configStore.contentType, ...authStore.authHeader },
-            body: JSON.stringify(body),
-        },
-    )
+    await authFetch<any>(`/api/library/${configStore.channels[configStore.i]?.id}/generate`, {
+        method: 'POST',
+        headers: { ...configStore.contentType, ...authStore.authHeader },
+        body: JSON.stringify(body),
+    })
         .then((response: any) => {
-            playlistStore.playlist = processPlaylist(playlistStore.listDate, response.program, false)
+            playlistStore.playlist = processPlaylist(response, false)
             indexStore.msgAlert('success', t('player.generateDone'), 2)
         })
         .catch((e: any) => {

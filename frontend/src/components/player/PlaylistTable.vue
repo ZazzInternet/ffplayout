@@ -1,30 +1,14 @@
 <script setup lang="ts">
-import dayjs from 'dayjs'
-import customParseFormat from 'dayjs/plugin/customParseFormat.js'
-import LocalizedFormat from 'dayjs/plugin/localizedFormat.js'
-import timezone from 'dayjs/plugin/timezone.js'
-import utc from 'dayjs/plugin/utc.js'
-import 'dayjs/locale/de'
-import 'dayjs/locale/en'
-import 'dayjs/locale/es'
-import 'dayjs/locale/pt-br'
-import 'dayjs/locale/ru'
-
 import VirtualList from 'vue-virtual-sortable'
 
-import { computed, ref, nextTick, onMounted, watch } from 'vue'
+import { computed, ref, nextTick, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useWindowSize } from '@vueuse/core'
 import { storeToRefs } from 'pinia'
 
-dayjs.extend(customParseFormat)
-dayjs.extend(LocalizedFormat)
-dayjs.extend(timezone)
-dayjs.extend(utc)
-
 import { stringFormatter, playlistOperations } from '@/composables/helper'
-import { scheduledRowIndex } from '@/composables/livePlaylistSchedule'
 import { randomId } from '@/composables/randomId'
+import { formatLength } from '@/composables/scheduleCalendar'
 import { ingestDuration, ingestId, ingestPlaylistItem, isIngestSource } from '@/composables/ingest'
 import { DEFAULT_WEB_DURATION, isWebSource, webPlaylistItem } from '@/composables/webPages'
 import { useConfig } from '@/stores/config'
@@ -38,31 +22,20 @@ const { width } = useWindowSize({ initialWidth: 800 })
 const configStore = useConfig()
 const mediaStore = useMedia()
 const playlistStore = usePlaylist()
-const { secToHMS, filename, secondsToTime } = stringFormatter()
+const { secToHMS, filename } = stringFormatter()
 const { processPlaylist, genUID } = playlistOperations()
 
 const playlistContainer = ref()
 const sortContainer = ref()
-const todayDate = ref(dayjs().tz(configStore.timezone).format('YYYY-MM-DD'))
-const { i } = storeToRefs(useConfig())
-const { currentIndex, listDate, playoutIsRunning, scrollToItem } = storeToRefs(usePlaylist())
+const { currentIndex, listId, playoutIsRunning, scrollToItem } = storeToRefs(usePlaylist())
 
 const scrollPending = ref(false)
 const activeRowIndex = computed(() => {
-    // The filler of a paused channel is no row of the playlist.
-    if (!playoutIsRunning.value || playlistStore.paused) return -1
-    if (playlistStore.ingestRuns && configStore.playoutSaved.processing.mode === 'playlist') {
-        return scheduledRowIndex(
-            playlistStore.liveScheduledClip,
-            configStore.channels[configStore.i]?.id,
-            listDate.value,
-            playlistStore.playlist,
-        )
-    }
-    // An infinite playlist is always the running one, whatever its file date.
-    if (configStore.playoutSaved.playlist.infinit) return currentIndex.value
+    // The filler of a paused channel and a live input are no row of the playlist.
+    if (playlistStore.paused || playlistStore.ingestRuns) return -1
 
-    return listDate.value === todayDate.value ? currentIndex.value : -1
+    // Only the playlist that is on air has a clip that is playing.
+    return playlistStore.isOnAir ? currentIndex.value : -1
 })
 
 // The schedule and playlist arrive independently. Scroll once both identify the row,
@@ -92,13 +65,8 @@ function ingestMissing(source: string) {
     return id === undefined || !ingestStore.inputs.some((input) => input.id === id)
 }
 
-// An infinite playlist has no start times, so its rows have no first column.
-// The name always gets the width the fixed columns leave over.
-const rowGrid = computed(() =>
-    configStore.playout.playlist.infinit
-        ? 'grid-cols-[minmax(0,1fr)_85px_85px] 2md:grid-cols-[minmax(0,1fr)_85px_85px_85px_85px_85px_85px_85px] ps-3'
-        : 'grid-cols-[85px_minmax(0,1fr)_85px_85px] 2md:grid-cols-[85px_minmax(0,1fr)_85px_85px_85px_85px_85px_85px_85px]',
-)
+const rowGrid =
+    'grid-cols-[85px_minmax(0,1fr)_85px_85px] 2md:grid-cols-[85px_minmax(0,1fr)_85px_85px_85px_85px_85px_85px_85px]'
 
 defineProps({
     editItem: {
@@ -115,43 +83,22 @@ defineProps({
     },
 })
 
-onMounted(() => {
-    setTimeout(() => {
-        getPlaylist()
-    }, 150)
-})
-
-watch([listDate, i], () => {
-    setTimeout(() => {
-        getPlaylist()
-    }, 800)
-})
-
-watch([playoutIsRunning, scrollToItem], () => {
+watch([playoutIsRunning, scrollToItem, listId], () => {
     if (playoutIsRunning.value || scrollToItem.value) {
         scrollPending.value = true
         scrollToItem.value = false
     }
 })
 
-defineExpose({
-    getPlaylist,
+watch(listId, async () => {
+    if (activeRowIndex.value >= 0) return
+
+    await nextTick()
+    scrollTo(0)
 })
 
 function scrollTo(index: number) {
     sortContainer.value?.scrollToIndex(index)
-}
-
-async function getPlaylist() {
-    playlistStore.isLoading = true
-    await playlistStore.getPlaylist(listDate.value)
-    playlistStore.isLoading = false
-
-    scrollPending.value = true
-    if (activeRowIndex.value < 0) {
-        await nextTick()
-        scrollTo(0)
-    }
 }
 
 function addBG(item: any) {
@@ -211,7 +158,7 @@ function dropItem(event: any) {
         })
     }
 
-    processPlaylist(listDate.value, playlistStore.playlist, false)
+    processPlaylist(playlistStore.playlist, false)
 
     nextTick(() => {
         removeBG(event.event.node)
@@ -225,7 +172,7 @@ function dropItem(event: any) {
 function deletePlaylistItem(index: number) {
     playlistStore.playlist.splice(index, 1)
 
-    processPlaylist(listDate.value, playlistStore.playlist, false)
+    processPlaylist(playlistStore.playlist, false)
 }
 </script>
 <style>
@@ -288,7 +235,7 @@ function deletePlaylistItem(index: number) {
             class="grid bg-base-100 border-b border-base-content/30 rounded-tr-lg py-2 text-sm font-bold text-base-content/70"
             :class="rowGrid"
         >
-            <div v-if="!configStore.playout.playlist.infinit" class="px-3">
+            <div class="px-3">
                 {{ t('player.start') }}
             </div>
             <div>
@@ -352,13 +299,12 @@ function deletePlaylistItem(index: number) {
                             rowGrid,
                             {
                                 'bg-lime-500/30!': index === activeRowIndex,
-                                'bg-amber-600/40!': item.overtime,
                                 'text-base-content/60': item.ad,
                             },
                         ]"
                     >
-                        <div v-if="!configStore.playout.playlist.infinit" class="px-3 text-left">
-                            {{ secondsToTime(item.begin) }}
+                        <div class="px-3 text-left">
+                            {{ formatLength(item.begin) }}
                         </div>
                         <div
                             class="flex min-w-0 items-center gap-1 text-left truncate"

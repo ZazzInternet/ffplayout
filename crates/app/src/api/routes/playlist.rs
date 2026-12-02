@@ -11,7 +11,7 @@ use crate::{
     },
     db::models::Role,
     file::norm_abs_path,
-    player::utils::JsonPlaylist,
+    player::{controller::ChannelManager, utils::JsonPlaylist},
     utils::{
         errors::ServiceError,
         playlist::{
@@ -127,14 +127,24 @@ pub async fn gen_playlist(
     }
     .ok_or_else(|| ServiceError::BadRequest(format!("Channel {id} not found!")))?;
 
-    playlist_path(&*manager.config.read().await, &date)?;
+    generate_for_date(manager, &date, obj).await.map(Json)
+}
+
+/// Generates the playlist of `date` from folders or from a template and
+/// stores it as the file of that day.
+pub(super) async fn generate_for_date(
+    manager: ChannelManager,
+    date: &str,
+    obj: PathsObj,
+) -> Result<JsonPlaylist, ServiceError> {
+    playlist_path(&*manager.config.read().await, date)?;
 
     let shuffle = obj.template.is_none().then_some(obj.shuffle);
 
     {
         let mut config = manager.config.write().await;
 
-        config.general.generate = Some(vec![date.clone()]);
+        config.general.generate = Some(vec![date.to_string()]);
 
         if let Some(paths) = &obj.paths {
             let mut path_list = Vec::with_capacity(paths.len());
@@ -153,10 +163,7 @@ pub async fn gen_playlist(
         config.general.template = obj.template.clone();
     }
 
-    match generate_playlist(manager, shuffle).await {
-        Ok(playlist) => Ok(Json(playlist)),
-        Err(e) => Err(e),
-    }
+    generate_playlist(manager, shuffle).await
 }
 
 /// **Delete Playlist**

@@ -185,6 +185,77 @@ declare global {
         program: PlaylistItem[]
     }
 
+    /** A prepared playlist without its clips. */
+    interface PlaylistSummary {
+        id: number
+        name: string
+        /** Colour in the calendar, as `#rrggbb`. */
+        color: string
+        /** Starts over at its end; otherwise it plays once. */
+        looped: boolean
+        /** On air while nothing is scheduled. */
+        is_default: boolean
+        revision: number
+        /** Number of clips. */
+        count: number
+        /** Seconds one pass through the playlist takes. */
+        length: number
+    }
+
+    interface StoredPlaylist {
+        id: number
+        name: string
+        color: string
+        looped: boolean
+        is_default: boolean
+        revision: number
+        program: PlaylistItem[]
+    }
+
+    /**
+     * A calendar entry that puts a playlist on air. Times are wall-clock
+     * times of the channel, written as `YYYY-MM-DDTHH:mm:ss`.
+     */
+    interface ScheduleEntry {
+        id: number
+        playlist_id: number
+        start_at: string
+        end_at: string
+        /** Days the entry repeats on, 1 = Monday to 7 = Sunday. Empty: once. */
+        weekdays: number[]
+        /** Last day (`YYYY-MM-DD`) a repetition may start on. */
+        repeat_until: string | null
+        /** Cut the clip on air at start and end instead of waiting for it. */
+        hard_cut: boolean
+    }
+
+    type ScheduleSource = 'schedule' | 'default' | 'filler'
+
+    /** A span of the calendar with one source on air, in channel wall-clock times. */
+    interface TimelineSegment {
+        start: string
+        end: string
+        kind: ScheduleSource
+        entry_id: number | null
+        playlist_id: number | null
+    }
+
+    interface ScheduleTimeline {
+        now: string
+        timezone: string
+        segments: TimelineSegment[]
+    }
+
+    /** Where the clip on air comes from. */
+    interface OnAirSchedule {
+        source: ScheduleSource
+        entry_id: number | null
+        playlist_id: number | null
+        playlist_name: string | null
+        /** Channel wall-clock time of the next change, if one is scheduled. */
+        until: string | null
+    }
+
     interface PlaylistItem {
         date?: string
         uid: string
@@ -342,6 +413,8 @@ declare global {
         elapsed: number
         shift: number
         title?: string
+        /** Set while the channel plays its prepared playlists by calendar. */
+        schedule?: OnAirSchedule | null
     }
 
     interface AudioLevel {
