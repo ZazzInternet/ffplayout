@@ -798,6 +798,7 @@ export default {
         compressorKnee: 'Compressor knee (dB)',
     },
     setup: {
+        firstChannel: 'First channel',
         title: 'Initial Setup',
         admin: 'Global Administrator',
         confirmPassword: 'Confirm Password',
@@ -1103,7 +1104,7 @@ export default {
         today: 'Today',
         previous: 'Previous',
         next: 'Next',
-        timezone: 'Times in {zone}',
+        timesIn: 'Times in',
         view_week: 'Week',
         view_month: 'Month',
         noPlaylists: 'There are no playlists yet. Create one on the Playlists tab, then schedule it here.',
@@ -1158,5 +1159,17 @@ export default {
         deleteDefault:
             'This is the default playlist. Without a default, the filler plays whenever nothing is scheduled.',
         openEditor: 'Open in the editor',
+    },
+    zone: {
+        channel: 'Channel timezone',
+        channelClock: 'Channel time',
+        differs: 'differs from your time',
+        tooltipSame: 'Channel timezone: {zone} ({offset}). Same time as your browser.',
+        tooltipDiffers: 'Channel timezone: {zone} ({offset}). Your browser: {browser} ({browserOffset}).',
+        yourBrowser: 'Your browser',
+        all: 'All timezones',
+        nowThere: 'Now there: {time}',
+        notBrowser: 'differs from your browser ({zone})',
+        help: 'The calendar, the player clock, log days and live input validity follow this timezone.',
     },
 }

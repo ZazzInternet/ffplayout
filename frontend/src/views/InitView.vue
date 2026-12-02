@@ -4,6 +4,9 @@ import { useHead } from '@unhead/vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 
+import TimezoneSelect from '@/components/channel/TimezoneSelect.vue'
+import { browserZone } from '@/composables/channelZone'
+
 const { t } = useI18n()
 const router = useRouter()
 
@@ -27,6 +30,8 @@ const form = ref({
     password: '',
     two_factor: true,
     setup_token: '',
+    // The first channel follows the clock of the person setting it up.
+    timezone: browserZone(),
 })
 const tokenRequired = ref(false)
 
@@ -110,6 +115,12 @@ async function submit() {
                         <input v-model="form.shared" type="checkbox" class="checkbox" />
                         {{ t('config.sharedStorage') }}
                     </label>
+                </fieldset>
+
+                <h3 class="mt-6 text-xl">{{ t('setup.firstChannel') }}</h3>
+                <fieldset class="fieldset">
+                    <legend class="fieldset-legend">{{ t('config.timezone') }}</legend>
+                    <TimezoneSelect v-model="form.timezone" />
                 </fieldset>
 
                 <h3 class="mt-6 text-xl">{{ t('config.smtp') }}</h3>

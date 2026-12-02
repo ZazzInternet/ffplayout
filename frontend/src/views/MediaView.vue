@@ -39,7 +39,7 @@ const webPages = useWebPages()
 const ingest = useIngest()
 const { toMin, secToHMS, fileSize, mediaType, filename, parent, dir_file } = stringFormatter()
 const { format } = channelTime(
-    () => configStore.timezone,
+    () => configStore.channelTimezone,
     () => locale.value,
 )
 const { i } = storeToRefs(useConfig())

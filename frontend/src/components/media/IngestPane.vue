@@ -23,7 +23,7 @@ const configStore = useConfig()
 const indexStore = useIndex()
 const ingest = useIngest()
 const { format, formatRange } = channelTime(
-    () => configStore.timezone,
+    () => configStore.channelTimezone,
     () => locale.value,
 )
 

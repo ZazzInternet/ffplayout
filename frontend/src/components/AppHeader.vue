@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { onClickOutside, onKeyStroke } from '@vueuse/core'
 
 import ChannelState from '@/components/channel/ChannelState.vue'
+import { zoneOffset } from '@/composables/channelZone'
 
 import { useChannelNav } from '@/composables/useChannelNav'
 import { usePreferences } from '@/composables/usePreferences'
@@ -141,6 +142,9 @@ async function logout() {
                             >
                                 <ChannelState :state="statusStore.byId[item.id]?.state" dot-only />
                                 <span class="truncate grow">{{ item.name }}</span>
+                                <span class="shrink-0 text-xs tabular-nums text-base-content/60" :title="item.timezone">
+                                    {{ zoneOffset(item.timezone || 'UTC') }}
+                                </span>
                                 <i v-if="item.id === channel.id" class="bi-check-lg" aria-hidden="true" />
                             </RouterLink>
                         </div>

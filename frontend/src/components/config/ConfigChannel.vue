@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, onMounted, watch } from 'vue'
+import { ref, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { storeToRefs } from 'pinia'
 import { isEqual } from 'es-toolkit/predicate'
@@ -7,6 +7,7 @@ import { cloneDeep } from 'es-toolkit/object'
 
 import GenericModal from '@/components/utils/GenericModal.vue'
 import SvgIcon from '@/components/utils/SvgIcon.vue'
+import TimezoneSelect from '@/components/channel/TimezoneSelect.vue'
 
 import { authFetch } from '@/composables/authFetch'
 import { useAuth } from '@/stores/auth'
@@ -22,14 +23,6 @@ const indexStore = useIndex()
 const { i } = storeToRefs(useConfig())
 
 const saved = ref(true)
-
-// The saved zone may be an alias such as "Etc/UTC" that the browser does not list.
-const timezones = computed(() => {
-    const zones = Intl.supportedValuesOf('timeZone')
-    const current = channel.value.timezone
-
-    return current && !zones.includes(current) ? [current, ...zones] : zones
-})
 
 const channel = ref({} as Channel)
 const channelOrig = ref({} as Channel)
@@ -62,13 +55,12 @@ async function updateChannel() {
         body: JSON.stringify(channel.value),
     })
         .then(() => {
-            const oldTimezone = configStore.timezone
+            const oldTimezone = channelOrig.value.timezone
             const currentTimezone = channel.value.timezone
 
             for (let i = 0; i < configStore.channels.length; i++) {
                 if (configStore.channels[i]?.id === channel.value.id) {
                     configStore.channels[i] = cloneDeep(channel.value)
-                    configStore.timezone = channel.value.timezone || 'UTC'
                     break
                 }
             }
@@ -196,11 +188,12 @@ function resetChannel() {
 
                 <fieldset class="fieldset">
                     <legend class="fieldset-legend">{{ t('config.timezone') }}</legend>
-                    <select v-model="channel.timezone" class="select select-md w-full max-w-xs" @change="isChanged">
-                        <option v-for="zone in timezones" :key="zone" :value="zone">
-                            {{ zone }}
-                        </option>
-                    </select>
+                    <TimezoneSelect
+                        v-model="channel.timezone"
+                        select-class="select select-md w-full max-w-md"
+                        class="max-w-md"
+                        @change="isChanged"
+                    />
                 </fieldset>
             </template>
 

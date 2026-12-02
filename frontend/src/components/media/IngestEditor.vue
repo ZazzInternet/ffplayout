@@ -28,7 +28,7 @@ const configStore = useConfig()
 const indexStore = useIndex()
 const ingest = useIngest()
 const { toInput, fromInput } = channelTime(
-    () => configStore.timezone,
+    () => configStore.channelTimezone,
     () => locale.value,
 )
 
@@ -260,7 +260,7 @@ function close() {
                     {{ t('ingest.validityInvalid') }}
                 </span>
                 <span class="label text-wrap">
-                    {{ t('ingest.validityHelp', { timezone: configStore.timezone }) }}
+                    {{ t('ingest.validityHelp', { timezone: configStore.channelTimezone }) }}
                 </span>
             </fieldset>
 

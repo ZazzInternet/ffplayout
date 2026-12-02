@@ -37,6 +37,7 @@ dayjs.extend(utc)
 import VideoPlayer from '@/components/utils/VideoPlayer.vue'
 import MoqPlayer from '@/components/utils/MoqPlayer.vue'
 import GenericModal from '@/components/utils/GenericModal.vue'
+import ChannelZone from '@/components/channel/ChannelZone.vue'
 
 const pageLocation = window.location
 const { t } = useI18n()
@@ -343,7 +344,7 @@ const scheduled = useLivePlaylistSchedule(() => ({
         configStore.playoutSaved.processing.mode === 'playlist' &&
         !configStore.usesCalendar,
     channel: configStore.channels[configStore.i]?.id,
-    timezone: configStore.timezone,
+    timezone: configStore.channelTimezone,
     start: configStore.playoutSaved.playlist.startInSec,
     length: configStore.playoutSaved.playlist.lengthInSec,
     infinite: configStore.playoutSaved.playlist.infinit,
@@ -419,7 +420,7 @@ function muteAudio() {
 
 async function clock() {
     async function setTime(resolve: any) {
-        timeStr.value = dayjs().tz(configStore.timezone).format('HH:mm:ss')
+        timeStr.value = dayjs().tz(configStore.channelTimezone).format('HH:mm:ss')
         timer.value = setTimeout(() => setTime(resolve), 1000)
     }
     return new Promise((resolve) => setTime(resolve))
@@ -586,10 +587,20 @@ const controlPlayout = throttle(async (state: string) => {
                 <div class="col-span-1 p-1">
                     <div
                         ref="timeDiv"
-                        class="w-full h-full bg-base-100 rounded-sm font-['DigitalNumbers'] p-6 tracking-tighter flex justify-center items-center shadow"
-                        :style="{ 'font-size': `${width / 6}px` }"
+                        class="relative w-full h-full bg-base-100 rounded-sm p-6 flex justify-center items-center shadow"
                     >
-                        {{ timeStr }}
+                        <span
+                            class="font-['DigitalNumbers'] tracking-tighter"
+                            :style="{ 'font-size': `${width / 6}px` }"
+                            :aria-label="t('zone.channelClock')"
+                        >
+                            {{ timeStr }}
+                        </span>
+                        <!-- The clock shows the channel time, which the calendar follows. -->
+                        <ChannelZone
+                            :zone="configStore.channelTimezone"
+                            class="absolute inset-x-2 bottom-1 justify-center text-[11px] text-base-content/70"
+                        />
                     </div>
                 </div>
 

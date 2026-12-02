@@ -5,6 +5,7 @@ import { useHead } from '@unhead/vue'
 import { useIntervalFn } from '@vueuse/core'
 
 import ChannelState from '@/components/channel/ChannelState.vue'
+import ChannelZone from '@/components/channel/ChannelZone.vue'
 import ServerOverview from '@/components/system/ServerOverview.vue'
 
 import { stringFormatter } from '@/composables/helper'
@@ -135,6 +136,7 @@ function remaining(status?: ChannelStatus) {
                         </div>
 
                         <h2 class="text-xl font-semibold truncate mt-3" :title="channel.name">{{ channel.name }}</h2>
+                        <ChannelZone :zone="channel.timezone" time class="max-w-full text-xs text-base-content/70" />
 
                         <div class="now-playing">
                             <template v-if="isOnAir(statusStore.byId[channel.id])">
