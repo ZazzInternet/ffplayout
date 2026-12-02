@@ -25,7 +25,7 @@ const { t } = useI18n()
 const route = useRoute()
 const { width } = useWindowSize({ initialWidth: 800 })
 const { secToHMS, mediaType } = stringFormatter()
-const { processPlaylist, genUID } = playlistOperations()
+const { processPlaylist } = playlistOperations()
 
 const configStore = useConfig()
 const indexStore = useIndex()
@@ -141,7 +141,7 @@ function addFile(file: { name: string; duration: number }) {
     const source = `${storagePath}/${mediaStore.folderTree.source}/${file.name}`.replace(/\/[/]+/g, '/')
 
     append({
-        uid: genUID(),
+        uid: randomId(),
         begin: 0,
         source,
         in: 0,
