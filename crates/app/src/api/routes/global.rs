@@ -168,49 +168,6 @@ pub async fn update_global(
     Ok(Json(settings.into()))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn global_settings_response_excludes_secrets() {
-        let settings = GlobalSettings {
-            secret: Some("jwt-secret".to_string()),
-            smtp_password: "smtp-password".to_string(),
-            notification_token: "notification-token".to_string(),
-            ..Default::default()
-        };
-
-        let value = serde_json::to_value(GlobalSettingsResponse::from(settings)).unwrap();
-
-        assert!(value.get("secret").is_none());
-        assert!(value.get("smtp_password").is_none());
-        assert!(value.get("notification_token").is_none());
-        assert!(value.get("logs").is_none());
-        assert!(value.get("playlists").is_none());
-        assert!(value.get("public").is_none());
-        assert!(value.get("storage").is_none());
-        assert!(value.get("shared").is_none());
-        assert_eq!(value["smtp_password_set"], true);
-        assert_eq!(value["notification_token_set"], true);
-    }
-
-    #[test]
-    fn global_settings_update_rejects_path_fields() {
-        let request = json!({
-            "logs": "/tmp/ffplayout",
-            "smtp_server": "mail.example.org",
-            "smtp_user": "ffplayout@example.org",
-            "smtp_starttls": false,
-            "smtp_port": 465,
-            "notification_server": "",
-        });
-
-        assert!(serde_json::from_value::<UpdateGlobalSettings>(request).is_err());
-    }
-}
-
 /// **Send a test mail**
 ///
 /// Sends a short mail with the stored mail server settings to the address
@@ -261,5 +218,48 @@ pub async fn send_test_mail(
         Err(_) => Err(ServiceError::BadRequest(
             "the mail server did not answer within 30 seconds".into(),
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn global_settings_response_excludes_secrets() {
+        let settings = GlobalSettings {
+            secret: Some("jwt-secret".to_string()),
+            smtp_password: "smtp-password".to_string(),
+            notification_token: "notification-token".to_string(),
+            ..Default::default()
+        };
+
+        let value = serde_json::to_value(GlobalSettingsResponse::from(settings)).unwrap();
+
+        assert!(value.get("secret").is_none());
+        assert!(value.get("smtp_password").is_none());
+        assert!(value.get("notification_token").is_none());
+        assert!(value.get("logs").is_none());
+        assert!(value.get("playlists").is_none());
+        assert!(value.get("public").is_none());
+        assert!(value.get("storage").is_none());
+        assert!(value.get("shared").is_none());
+        assert_eq!(value["smtp_password_set"], true);
+        assert_eq!(value["notification_token_set"], true);
+    }
+
+    #[test]
+    fn global_settings_update_rejects_path_fields() {
+        let request = json!({
+            "logs": "/tmp/ffplayout",
+            "smtp_server": "mail.example.org",
+            "smtp_user": "ffplayout@example.org",
+            "smtp_starttls": false,
+            "smtp_port": 465,
+            "notification_server": "",
+        });
+
+        assert!(serde_json::from_value::<UpdateGlobalSettings>(request).is_err());
     }
 }

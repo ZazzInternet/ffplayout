@@ -1080,7 +1080,6 @@ export default {
         value: 'Значение',
         valueType: 'Вводимый текст',
         valuePress: 'Клавиша, например Enter или f',
-        seconds: 'Секунды',
         optional: 'Продолжать, если шаг не выполнен',
         secret: 'Скрыть значение (пароль)',
         moveUp: 'Выше',
@@ -1121,6 +1120,10 @@ export default {
             script: 'Выполнить JavaScript',
             fullscreen: 'Полный экран',
         },
+        secondsPause: 'Пауза (с, 0 = 1 с)',
+        secondsMaxWait: 'Макс. ожидание (с, 0 = 15 с)',
+        audioNeedsPulse: 'Нужен PulseAudio на сервере; без него страница играет без звука.',
+        testDuration: 'Тест загружает страницу и ждёт упреждение ({seconds} с).',
     },
     ingest: {
         title: 'Живые входы',
@@ -1196,6 +1199,12 @@ export default {
             expired: 'Истёк',
             disabled: 'Отключён',
         },
+        protocolChangeQuestion:
+            'Сменить протокол? Будет создана новая ссылка, текущая перестанет работать после сохранения.',
+        editLink: 'Изменить',
+        validityInactive: 'Не используется, пока вход неактивен.',
+        optionsHintSrt: 'Параметры SRT в FFmpeg, напр. latency в микросекундах.',
+        optionsHintRtmp: 'Параметры RTMP в FFmpeg, напр. timeout в секундах.',
     },
     schedule: {
         tab: 'Календарь',

@@ -1070,7 +1070,6 @@ export default {
         value: 'Value',
         valueType: 'Text to enter',
         valuePress: 'Key, e.g. Enter or f',
-        seconds: 'Seconds',
         optional: 'Continue if this step fails',
         secret: 'Hide value (password)',
         moveUp: 'Move up',
@@ -1110,6 +1109,10 @@ export default {
             script: 'Run JavaScript',
             fullscreen: 'Full screen',
         },
+        secondsPause: 'Pause (s, 0 = 1 s)',
+        secondsMaxWait: 'Longest wait (s, 0 = 15 s)',
+        audioNeedsPulse: 'Needs PulseAudio on the server; without it the page plays silent.',
+        testDuration: 'The test loads the page and waits the lead time ({seconds} s).',
     },
     ingest: {
         title: 'Live inputs',
@@ -1185,6 +1188,12 @@ export default {
             expired: 'Expired',
             disabled: 'Disabled',
         },
+        protocolChangeQuestion:
+            'Change the protocol? A new link is generated and the current one stops working once you save.',
+        editLink: 'Edit',
+        validityInactive: 'Not used while the input is inactive.',
+        optionsHintSrt: 'SRT options of FFmpeg, e.g. latency in microseconds.',
+        optionsHintRtmp: 'RTMP options of FFmpeg, e.g. timeout in seconds.',
     },
     schedule: {
         tab: 'Calendar',

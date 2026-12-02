@@ -1081,7 +1081,6 @@ export default {
         value: 'Wert',
         valueType: 'Einzugebender Text',
         valuePress: 'Taste, z. B. Enter oder f',
-        seconds: 'Sekunden',
         optional: 'Fortfahren, wenn dieser Schritt fehlschlägt',
         secret: 'Wert verbergen (Passwort)',
         moveUp: 'Nach oben',
@@ -1122,6 +1121,10 @@ export default {
             script: 'JavaScript ausführen',
             fullscreen: 'Vollbild',
         },
+        secondsPause: 'Pause (s, 0 = 1 s)',
+        secondsMaxWait: 'Längste Wartezeit (s, 0 = 15 s)',
+        audioNeedsPulse: 'Benötigt PulseAudio auf dem Server; sonst läuft die Seite stumm.',
+        testDuration: 'Der Test lädt die Seite und wartet die Vorlaufzeit ({seconds} s).',
     },
     ingest: {
         title: 'Live-Eingänge',
@@ -1198,6 +1201,12 @@ export default {
             expired: 'Abgelaufen',
             disabled: 'Deaktiviert',
         },
+        protocolChangeQuestion:
+            'Protokoll wechseln? Ein neuer Link wird erzeugt, der aktuelle funktioniert nach dem Speichern nicht mehr.',
+        editLink: 'Bearbeiten',
+        validityInactive: 'Nicht verwendet, solange der Eingang inaktiv ist.',
+        optionsHintSrt: 'SRT-Optionen von FFmpeg, z. B. latency in Mikrosekunden.',
+        optionsHintRtmp: 'RTMP-Optionen von FFmpeg, z. B. timeout in Sekunden.',
     },
     schedule: {
         tab: 'Kalender',

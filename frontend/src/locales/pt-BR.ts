@@ -1079,7 +1079,6 @@ export default {
         value: 'Valor',
         valueType: 'Texto a digitar',
         valuePress: 'Tecla, ex.: Enter ou f',
-        seconds: 'Segundos',
         optional: 'Continuar se este passo falhar',
         secret: 'Ocultar valor (senha)',
         moveUp: 'Mover para cima',
@@ -1119,6 +1118,10 @@ export default {
             script: 'Executar JavaScript',
             fullscreen: 'Tela cheia',
         },
+        secondsPause: 'Pausa (s, 0 = 1 s)',
+        secondsMaxWait: 'Espera máxima (s, 0 = 15 s)',
+        audioNeedsPulse: 'Precisa do PulseAudio no servidor; sem ele a página toca sem som.',
+        testDuration: 'O teste carrega a página e espera a antecedência ({seconds} s).',
     },
     ingest: {
         title: 'Ingestões',
@@ -1193,6 +1196,12 @@ export default {
             expired: 'Expirada',
             disabled: 'Desativada',
         },
+        protocolChangeQuestion:
+            'Trocar o protocolo? Um novo link é gerado e o atual deixa de funcionar quando você salvar.',
+        editLink: 'Editar',
+        validityInactive: 'Não é usada enquanto a entrada está inativa.',
+        optionsHintSrt: 'Opções SRT do FFmpeg, ex.: latency em microssegundos.',
+        optionsHintRtmp: 'Opções RTMP do FFmpeg, ex.: timeout em segundos.',
     },
     schedule: {
         tab: 'Agenda',
