@@ -319,7 +319,8 @@ async function submitMessage() {
                     </button>
                     <button
                         type="button"
-                        class="btn btn-sm btn-ghost text-error"
+                        class="btn btn-sm btn-ghost"
+                        :class="selected && 'text-error'"
                         :disabled="!selected"
                         @click="showDeleteModal = true"
                     >

@@ -344,3 +344,9 @@ multiselect customization
     background-color: transparent;
     border-color: color-mix(in srgb, var(--color-base-content) 30%, transparent);
 }
+
+/* A disabled delete button must not look ready to use. */
+.btn.text-error:disabled,
+.btn.text-error[disabled] {
+    color: color-mix(in oklab, var(--color-base-content) 35%, transparent);
+}

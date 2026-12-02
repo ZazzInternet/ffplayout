@@ -18,6 +18,7 @@ import { useWebPages } from '@/stores/webPages'
 
 import GenericModal from '@/components/utils/GenericModal.vue'
 import VideoPlayer from '@/components/utils/VideoPlayer.vue'
+import FileBrowserModal from '@/components/utils/FileBrowserModal.vue'
 import IngestPane from '@/components/media/IngestPane.vue'
 import WebPagesPane from '@/components/media/WebPagesPane.vue'
 
@@ -25,6 +26,7 @@ import { authFetch } from '@/composables/authFetch'
 import { channelTime } from '@/composables/channelTime'
 import { stringFormatter } from '@/composables/helper'
 import { createFilePreviewUrl } from '@/composables/fileAccess'
+import { browseChannelPaths } from '@/composables/fileBrowser'
 import { useFileUpload } from '@/composables/useFileUpload'
 
 const { t, locale } = useI18n()
@@ -48,9 +50,72 @@ const {
     currentNumber,
     currentProgress,
     overallProgress,
+    uploading,
     resetUploadState,
     uploadFiles: uploadFilesComposable,
 } = useFileUpload()
+
+/** Whether the item to delete is a folder, as listed by the server. */
+const deleteIsFolder = ref(false)
+/** Items inside the folder to delete; `undefined` while it is counted. */
+const deleteCount = ref<number>()
+
+async function askDelete(path: string, isFolder: boolean) {
+    deleteName.value = path
+    deleteIsFolder.value = isFolder
+    deleteCount.value = isFolder ? undefined : 0
+    recursive.value = false
+    showDeleteModal.value = true
+
+    if (!isFolder) return
+
+    try {
+        const listing = await authFetch<{ folders?: unknown[]; files?: unknown[] }>(
+            `/api/file/${configStore.channels[configStore.i]?.id}/browse`,
+            {
+                method: 'POST',
+                headers: { ...configStore.contentType, ...authStore.authHeader },
+                body: JSON.stringify({ source: path, folders_only: false }),
+            },
+        )
+
+        if (deleteName.value === path) deleteCount.value = (listing.folders?.length ?? 0) + (listing.files?.length ?? 0)
+    } catch {
+        if (deleteName.value === path) deleteCount.value = 0
+    }
+}
+
+/** A file or folder to move into another folder of the storage. */
+const moving = ref<{ path: string; name: string }>()
+
+function loadFolders(path: string, initial: boolean, signal: AbortSignal) {
+    const channel = configStore.channels[configStore.i]?.id
+    if (!channel) throw new Error(t('error.notFound'))
+    return browseChannelPaths(channel, path, initial, signal)
+}
+
+async function moveTo(folder: string) {
+    const item = moving.value
+    moving.value = undefined
+
+    if (!item) return
+
+    const target = `/${folder}/${item.name}`.replace(/\/[/]+/g, '/')
+
+    if (target === item.path) return
+
+    try {
+        await authFetch<void>(`/api/file/${configStore.channels[configStore.i]?.id}/rename`, {
+            method: 'POST',
+            headers: { ...configStore.contentType, ...authStore.authHeader },
+            body: JSON.stringify({ source: item.path, target }),
+        })
+        indexStore.msgAlert('success', t('media.moved', { name: item.name }), 2)
+        mediaStore.getTree(mediaStore.folderTree.source)
+    } catch (e) {
+        indexStore.msgAlert('error', `${t('media.moveError')}: ${e}`, 4)
+    }
+}
 
 const horizontal = ref(false)
 const deleteName = ref('')
@@ -386,7 +451,7 @@ async function createFolder(create: boolean) {
         const path = `${mediaStore.folderTree.source}/${folderName.value.name}`.replace(/\/[/]+/g, '/')
         lastPath.value = mediaStore.folderTree.source
 
-        if (mediaStore.folderTree.folders.includes(folderName.value)) {
+        if (mediaStore.folderTree.folders.some((folder) => folder.name === folderName.value.name?.trim())) {
             indexStore.msgAlert('warning', `${t('media.folderExists')}! "${folderName.value.name}"`, 2)
 
             return
@@ -644,9 +709,7 @@ async function uploadFiles(upl: boolean) {
                                                 class="btn btn-ghost btn-xs opacity-50 hover:opacity-100 focus-visible:opacity-100"
                                                 :title="t('media.delete')"
                                                 :aria-label="`${t('media.delete')}: ${folder.name}`"
-                                                @click="
-                                                    ;((showDeleteModal = true), (deleteName = itemPath(folder.name)))
-                                                "
+                                                @click="askDelete(itemPath(folder.name), true)"
                                             >
                                                 <i class="bi-x-circle-fill" aria-hidden="true" />
                                             </button>
@@ -692,12 +755,18 @@ async function uploadFiles(upl: boolean) {
                                                 <i class="bi-pencil-square" aria-hidden="true" />
                                             </button>
                                             <button
+                                                class="btn btn-ghost btn-xs"
+                                                :title="t('media.moveTo')"
+                                                :aria-label="`${t('media.moveTo')}: ${element.name}`"
+                                                @click="moving = { path: itemPath(element.name), name: element.name }"
+                                            >
+                                                <i class="bi-folder-symlink" aria-hidden="true" />
+                                            </button>
+                                            <button
                                                 class="btn btn-ghost btn-xs opacity-50 hover:opacity-100 focus-visible:opacity-100"
                                                 :title="t('media.delete')"
                                                 :aria-label="`${t('media.delete')}: ${element.name}`"
-                                                @click="
-                                                    ;((showDeleteModal = true), (deleteName = itemPath(element.name)))
-                                                "
+                                                @click="askDelete(itemPath(element.name), false)"
                                             >
                                                 <i class="bi-x-circle-fill" aria-hidden="true" />
                                             </button>
@@ -739,10 +808,11 @@ async function uploadFiles(upl: boolean) {
 
         <GenericModal
             :show="showDeleteModal"
-            :title="`${t('media.delete')} ${
-                extensionsArr.some((suffix) => deleteName.endsWith(suffix)) ? t('media.file') : t('media.folder')
-            }`"
+            :title="`${t('media.delete')} ${deleteIsFolder ? t('media.folder') : t('media.file')}`"
             :text="`${t('media.deleteQuestion')}:\n${deleteName}`"
+            :confirm-label="t('media.delete')"
+            :confirm-disabled="deleteIsFolder && (deleteCount === undefined || (deleteCount > 0 && !recursive))"
+            variant="danger"
             :modal-action="deleteFileOrFolder"
         >
             <div>
@@ -752,12 +822,22 @@ async function uploadFiles(upl: boolean) {
                     :value="dir_file(deleteName).file"
                     disabled
                 />
-                <div v-if="!extensionsArr.some((suffix) => deleteName.endsWith(suffix))" class="form-control mt-3">
-                    <fieldset class="fieldset rounded-box w-full">
+                <div v-if="deleteIsFolder" class="form-control mt-3">
+                    <p v-if="deleteCount === undefined" class="text-sm text-base-content/70">
+                        <span class="loading loading-spinner loading-xs" aria-hidden="true" />
+                        {{ t('fileBrowser.loading') }}
+                    </p>
+                    <p v-else-if="deleteCount === 0" class="text-sm text-base-content/70">
+                        {{ t('media.folderEmpty') }}
+                    </p>
+                    <fieldset v-else class="fieldset rounded-box w-full">
                         <label class="fieldset-label text-base-content">
-                            <input v-model="recursive" type="checkbox" class="checkbox checkbox-accent" />
-                            {{ t('media.recursive') }}
+                            <input v-model="recursive" type="checkbox" class="checkbox checkbox-error" />
+                            {{ t('media.deleteContent', { count: deleteCount }, deleteCount) }}
                         </label>
+                        <p v-if="!recursive" class="fieldset-label whitespace-normal">
+                            {{ t('media.deleteContentNeeded') }}
+                        </p>
                     </fieldset>
                 </div>
             </div>
@@ -791,7 +871,13 @@ async function uploadFiles(upl: boolean) {
             </fieldset>
         </GenericModal>
 
-        <GenericModal :show="showUploadModal" :title="t('media.upload')" :modal-action="uploadFiles">
+        <GenericModal
+            :show="showUploadModal"
+            :title="t('media.upload')"
+            :confirm-label="t('media.uploadStart')"
+            :confirm-disabled="uploading || !inputFiles.length"
+            :modal-action="uploadFiles"
+        >
             <div class="w-175 max-w-full">
                 <input
                     ref="fileInputName"
@@ -799,31 +885,50 @@ async function uploadFiles(upl: boolean) {
                     class="file-input w-full"
                     :accept="extensions"
                     multiple
+                    :disabled="uploading"
                     @change="onFileChange"
                 />
+                <p v-if="!inputFiles.length" class="mt-2 text-sm text-base-content/70">
+                    {{ t('media.uploadPick', { folder: mediaStore.folderTree.source || '/' }) }}
+                </p>
+                <p v-else-if="!uploading && !uploadTask" class="mt-2 text-sm text-base-content/70">
+                    {{ t('media.uploadReady', { count: inputFiles.length }, inputFiles.length) }}
+                </p>
 
-                <fieldset class="fieldset">
-                    <legend class="fieldset-legend">{{ t('media.current') }}:</legend>
-                    <progress class="progress progress-accent" :value="currentProgress" max="100" />
-                </fieldset>
+                <template v-if="uploading || uploadTask">
+                    <fieldset class="fieldset">
+                        <legend class="fieldset-legend">{{ t('media.current') }}:</legend>
+                        <progress class="progress progress-accent" :value="currentProgress" max="100" />
+                    </fieldset>
 
-                <fieldset class="fieldset">
-                    <legend class="fieldset-legend">
-                        {{ t('media.overall') }} ({{ currentNumber }}/{{ inputFiles.length }}):
-                    </legend>
-                    <progress class="progress progress-accent" :value="overallProgress" max="100" />
-                </fieldset>
+                    <fieldset class="fieldset">
+                        <legend class="fieldset-legend">
+                            {{ t('media.overall') }} ({{ currentNumber }}/{{ inputFiles.length }}):
+                        </legend>
+                        <progress class="progress progress-accent" :value="overallProgress" max="100" />
+                    </fieldset>
 
-                <fieldset class="fieldset">
-                    <legend class="fieldset-legend">{{ t('media.uploading') }}</legend>
-                    <input
-                        v-model="uploadTask"
-                        type="text"
-                        class="input input-sm w-full text-base-content/70"
-                        disabled
-                    />
-                </fieldset>
+                    <fieldset class="fieldset">
+                        <legend class="fieldset-legend">{{ t('media.uploading') }}</legend>
+                        <input
+                            v-model="uploadTask"
+                            type="text"
+                            class="input input-sm w-full text-base-content/70"
+                            disabled
+                        />
+                    </fieldset>
+                </template>
             </div>
         </GenericModal>
+
+        <FileBrowserModal
+            :show="Boolean(moving)"
+            :initial-path="mediaStore.folderTree.source"
+            mode="directory"
+            path-format="relative"
+            :load="loadFolders"
+            @select="moveTo"
+            @close="moving = undefined"
+        />
     </div>
 </template>
