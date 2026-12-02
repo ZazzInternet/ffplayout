@@ -233,7 +233,18 @@ async fn table_allowlist_covers_schema_except_sessions_and_migration_state() {
     let tables: Vec<String> = sqlx::query_scalar("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").fetch_all(&pool).await.unwrap();
     let actual: BTreeSet<_> = tables
         .iter()
-        .filter(|table| !matches!(table.as_str(), "_sqlx_migrations" | "auth_refresh_tokens"))
+        // Prepared playlists and their calendar are programme content, like
+        // the playlist files they replace, and stay out of a settings dump.
+        .filter(|table| {
+            !matches!(
+                table.as_str(),
+                "_sqlx_migrations"
+                    | "auth_refresh_tokens"
+                    | "playlists"
+                    | "playlist_schedule"
+                    | "playlist_library_state"
+            )
+        })
         .map(String::as_str)
         .collect();
 

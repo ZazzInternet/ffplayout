@@ -25,6 +25,10 @@ The different output modes.
 
 Use WebVTT sidecar files as HLS subtitles.
 
+### **[Prepared Playlists and Calendar](/docs/playlist_calendar.md)**
+
+Prepare playlists ahead and schedule when they go on air.
+
 ### **[Playlist Generation](/docs/playlist_gen.md)**
 
 Generate playlists based on template.

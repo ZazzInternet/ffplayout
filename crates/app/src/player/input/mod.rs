@@ -2,17 +2,20 @@ use log::*;
 
 pub mod folder;
 pub mod playlist;
+pub mod scheduled;
 
 pub use playlist::CurrentProgram;
+pub use scheduled::ScheduledProgram;
 
 use crate::{
     player::{controller::ChannelManager, input::folder::FolderSource, utils::Media},
-    utils::config::ProcessMode::*,
+    utils::{config::ProcessMode::*, library::uses_calendar},
 };
 
 pub enum SourceIterator {
     Folder(Box<FolderSource>),
     Playlist(Box<CurrentProgram>),
+    Scheduled(Box<ScheduledProgram>),
 }
 
 impl SourceIterator {
@@ -20,6 +23,7 @@ impl SourceIterator {
         match self {
             SourceIterator::Folder(folder_source) => folder_source.next().await,
             SourceIterator::Playlist(program) => program.next().await,
+            SourceIterator::Scheduled(program) => program.next().await,
         }
     }
 }
@@ -44,6 +48,12 @@ pub async fn source_generator(manager: ChannelManager) -> SourceIterator {
             let folder_source = FolderSource::new(&config, manager);
 
             SourceIterator::Folder(Box::new(folder_source.await))
+        }
+        Playlist if uses_calendar(&config) => {
+            info!(channel = id; "Playout in playlist mode, by calendar");
+            let program = ScheduledProgram::new(manager);
+
+            SourceIterator::Scheduled(Box::new(program.await))
         }
         Playlist => {
             info!(channel = id; "Playout in playlist mode");

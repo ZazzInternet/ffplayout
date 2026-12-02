@@ -624,168 +624,8 @@ impl CurrentProgram {
     }
 
     /// Generate the source CMD, or when clip not exist, get a dummy.
-    pub async fn gen_source(&mut self, mut node: Media, last_index: usize) {
-        let node_index = node.index.unwrap_or_default();
-        let duration = node.out - node.seek;
-
-        if node.duration > 0.0 && duration < 1.0 {
-            warn!(
-                channel = self.channel_id;
-                "Skip clip that is less then one second long (<span class=\"log-number\">{duration:.3}</span>)."
-            );
-
-            // INFO:
-            // This part has been changed twice, the last time in January 2024.
-            // Better case is that it skips the short clip, especially when reloading a playlist,
-            // it prevents the last clip from playing again for 1.2 seconds.
-            // But the behavior needs to be observed for a longer time to be sure that it has no side effects.
-
-            // duration = 1.2;
-
-            // if node.seek > 1.0 {
-            //     node.seek -= 1.2;
-            // } else {
-            //     node.out = 1.2;
-            // }
-            node.skip = true;
-        }
-
-        trace!("Clip length: {duration}, duration: {}", node.duration);
-
-        if node.probe.is_none()
-            && !node.source.is_empty()
-            && let Err(e) = node.add_probe(true).await
-        {
-            trace!("{e:?}");
-        };
-
-        // separate if condition, because of node.add_probe() in last condition
-        if node.probe.is_none() && !is_live_source(&node.source) {
-            trace!("clip index: {node_index} | last index: {last_index}");
-
-            if node_index < last_index {
-                error!(
-                    channel = self.channel_id;
-                    "Source not found: <span class=\"log-addr\">{}</span>", node.source
-                );
-            }
-
-            self.manager.list_init.store(true, Ordering::SeqCst);
-
-            let filler = {
-                let fillers = self.manager.filler_list.lock().await;
-
-                if self.config.storage.filler_path.is_dir() && !fillers.is_empty() {
-                    let index = self
-                        .manager
-                        .filler_index
-                        .try_update(Ordering::SeqCst, Ordering::SeqCst, |i| {
-                            Some(if i + 1 >= fillers.len() { 0 } else { i + 1 })
-                        })
-                        .unwrap_or(0);
-                    trace!("take filler: {}", fillers[index].source);
-                    Some(fillers[index].clone())
-                } else {
-                    None
-                }
-            };
-
-            if let Some(mut filler_media) = filler {
-                if filler_media.probe.is_none()
-                    && let Err(e) = filler_media.add_probe(false).await
-                {
-                    error!(channel = self.channel_id; "{e:?}");
-                };
-
-                node.source = filler_media.source;
-                node.seek = 0.0;
-                node.out = placeholder_duration(duration, filler_media.duration);
-                node.duration = filler_media.duration;
-                node.probe = filler_media.probe;
-                node.is_placeholder = true;
-            } else if self.config.storage.filler_path.is_dir() {
-                // A directory is the normal configured filler location. If it
-                // currently contains no usable media, generate the built-in
-                // black/silence fallback instead of attempting to probe the
-                // directory as if it were a media file.
-                let mut dummy_duration = 60.0;
-
-                if node.duration > 0.0 && dummy_duration > duration {
-                    dummy_duration = duration;
-                }
-
-                node.seek = 0.0;
-                node.out = dummy_duration;
-                node.duration = dummy_duration;
-            } else {
-                match probe_media(&self.config.storage.filler_path).await {
-                    Ok(probe) => {
-                        if let Some(filler_duration) = probe.clone().format.duration {
-                            // Create placeholder from config filler.
-                            node.source = self
-                                .config
-                                .storage
-                                .filler_path
-                                .clone()
-                                .to_string_lossy()
-                                .to_string();
-                            node.seek = 0.0;
-                            node.out = placeholder_duration(duration, filler_duration);
-                            node.duration = filler_duration;
-                            node.probe = Some(probe);
-                            node.is_placeholder = true;
-                        } else {
-                            node.source = self
-                                .config
-                                .storage
-                                .filler_path
-                                .clone()
-                                .to_string_lossy()
-                                .to_string();
-                            node.seek = 0.0;
-                            node.out = duration;
-                            node.duration = duration;
-                            node.probe = Some(probe);
-                            node.is_placeholder = true;
-                        }
-                    }
-                    Err(e) => {
-                        error!(channel = self.channel_id; "Filler error: {e}");
-
-                        let mut dummy_duration = 60.0;
-
-                        if node.duration > 0.0 && dummy_duration > duration {
-                            dummy_duration = duration;
-                        }
-
-                        node.seek = 0.0;
-                        node.out = dummy_duration;
-                        node.duration = dummy_duration;
-                    }
-                }
-            }
-
-            if node.source.is_empty() {
-                info!(
-                    channel = self.channel_id;
-                    "Generate dummy with <span class=\"log-number\">{:.2}</span> seconds length.",
-                    node.out
-                );
-            } else {
-                warn!(
-                    channel = self.channel_id;
-                    "Generate filler with <span class=\"log-number\">{:.2}</span> seconds length!",
-                    node.out
-                );
-            }
-        }
-
-        trace!(
-            "return gen_source: {}, seek: {}, out: {}",
-            node.source, node.seek, node.out,
-        );
-
-        self.current_node = node;
+    pub async fn gen_source(&mut self, node: Media, last_index: usize) {
+        self.current_node = playable_source(&self.manager, &self.config, node, last_index).await;
     }
 }
 
@@ -912,10 +752,179 @@ impl CurrentProgram {
     }
 }
 
+/// Prepares a clip for the engine: probes it and, when its source is missing,
+/// replaces it with the filler or with generated black and silence.
+pub(super) async fn playable_source(
+    manager: &ChannelManager,
+    config: &PlayoutConfig,
+    mut node: Media,
+    last_index: usize,
+) -> Media {
+    let channel_id = config.general.channel_id;
+    let node_index = node.index.unwrap_or_default();
+    let duration = node.out - node.seek;
+
+    if node.duration > 0.0 && duration < 1.0 {
+        warn!(
+            channel = channel_id;
+            "Skip clip that is less then one second long (<span class=\"log-number\">{duration:.3}</span>)."
+        );
+
+        // INFO:
+        // This part has been changed twice, the last time in January 2024.
+        // Better case is that it skips the short clip, especially when reloading a playlist,
+        // it prevents the last clip from playing again for 1.2 seconds.
+        // But the behavior needs to be observed for a longer time to be sure that it has no side effects.
+
+        // duration = 1.2;
+
+        // if node.seek > 1.0 {
+        //     node.seek -= 1.2;
+        // } else {
+        //     node.out = 1.2;
+        // }
+        node.skip = true;
+    }
+
+    trace!("Clip length: {duration}, duration: {}", node.duration);
+
+    if node.probe.is_none()
+        && !node.source.is_empty()
+        && let Err(e) = node.add_probe(true).await
+    {
+        trace!("{e:?}");
+    };
+
+    // separate if condition, because of node.add_probe() in last condition
+    if node.probe.is_none() && !is_live_source(&node.source) {
+        trace!("clip index: {node_index} | last index: {last_index}");
+
+        if node_index < last_index {
+            error!(
+                channel = channel_id;
+                "Source not found: <span class=\"log-addr\">{}</span>", node.source
+            );
+        }
+
+        manager.list_init.store(true, Ordering::SeqCst);
+
+        let filler = {
+            let fillers = manager.filler_list.lock().await;
+
+            if config.storage.filler_path.is_dir() && !fillers.is_empty() {
+                let index = manager
+                    .filler_index
+                    .try_update(Ordering::SeqCst, Ordering::SeqCst, |i| {
+                        Some(if i + 1 >= fillers.len() { 0 } else { i + 1 })
+                    })
+                    .unwrap_or(0);
+                trace!("take filler: {}", fillers[index].source);
+                Some(fillers[index].clone())
+            } else {
+                None
+            }
+        };
+
+        if let Some(mut filler_media) = filler {
+            if filler_media.probe.is_none()
+                && let Err(e) = filler_media.add_probe(false).await
+            {
+                error!(channel = channel_id; "{e:?}");
+            };
+
+            node.source = filler_media.source;
+            node.seek = 0.0;
+            node.out = placeholder_duration(duration, filler_media.duration);
+            node.duration = filler_media.duration;
+            node.probe = filler_media.probe;
+            node.is_placeholder = true;
+        } else if config.storage.filler_path.is_dir() {
+            // A directory is the normal configured filler location. If it
+            // currently contains no usable media, generate the built-in
+            // black/silence fallback instead of attempting to probe the
+            // directory as if it were a media file.
+            let mut dummy_duration = 60.0;
+
+            if node.duration > 0.0 && dummy_duration > duration {
+                dummy_duration = duration;
+            }
+
+            node.seek = 0.0;
+            node.out = dummy_duration;
+            node.duration = dummy_duration;
+        } else {
+            match probe_media(&config.storage.filler_path).await {
+                Ok(probe) => {
+                    if let Some(filler_duration) = probe.clone().format.duration {
+                        // Create placeholder from config filler.
+                        node.source = config
+                            .storage
+                            .filler_path
+                            .clone()
+                            .to_string_lossy()
+                            .to_string();
+                        node.seek = 0.0;
+                        node.out = placeholder_duration(duration, filler_duration);
+                        node.duration = filler_duration;
+                        node.probe = Some(probe);
+                        node.is_placeholder = true;
+                    } else {
+                        node.source = config
+                            .storage
+                            .filler_path
+                            .clone()
+                            .to_string_lossy()
+                            .to_string();
+                        node.seek = 0.0;
+                        node.out = duration;
+                        node.duration = duration;
+                        node.probe = Some(probe);
+                        node.is_placeholder = true;
+                    }
+                }
+                Err(e) => {
+                    error!(channel = channel_id; "Filler error: {e}");
+
+                    let mut dummy_duration = 60.0;
+
+                    if node.duration > 0.0 && dummy_duration > duration {
+                        dummy_duration = duration;
+                    }
+
+                    node.seek = 0.0;
+                    node.out = dummy_duration;
+                    node.duration = dummy_duration;
+                }
+            }
+        }
+
+        if node.source.is_empty() {
+            info!(
+                channel = channel_id;
+                "Generate dummy with <span class=\"log-number\">{:.2}</span> seconds length.",
+                node.out
+            );
+        } else {
+            warn!(
+                channel = channel_id;
+                "Generate filler with <span class=\"log-number\">{:.2}</span> seconds length!",
+                node.out
+            );
+        }
+    }
+
+    trace!(
+        "return gen_source: {}, seek: {}, out: {}",
+        node.source, node.seek, node.out,
+    );
+
+    node
+}
+
 /// Sources without a seekable timeline need special handling when playout
 /// starts in the middle of their scheduled slot. Still images keep their first
 /// frame for the remaining slot; live transports start at their current edge.
-fn apply_init_seek(node: &mut Media, elapsed: f64) {
+pub(super) fn apply_init_seek(node: &mut Media, elapsed: f64) {
     node.graphics_elapsed += elapsed.max(0.0);
     if is_live_source(&node.source) || is_image_source(&node.source) {
         node.out = (node.out - node.seek - elapsed).max(0.0);

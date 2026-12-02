@@ -36,6 +36,7 @@ use crate::{
         ingest::{IngestSlot, validity_now},
         output::{logo_config, player},
         restart::requires_engine_restart,
+        schedule::ScheduleRuntime,
         utils::Media,
         web::WebSources,
     },
@@ -172,6 +173,8 @@ pub struct ChannelManager {
     reload: Arc<AtomicBool>,
     pub(crate) web: WebSources,
     pub(crate) ingest_slot: IngestSlot,
+    /// Prepared playlists, their calendar and which of them is on air.
+    pub schedule: Arc<ScheduleRuntime>,
     pub shutdown: CancellationToken,
     pub system: SystemStat,
 }
@@ -296,6 +299,7 @@ impl ChannelManager {
             reload: Arc::new(AtomicBool::new(false)),
             web: WebSources::default(),
             ingest_slot: IngestSlot::default(),
+            schedule: Arc::new(ScheduleRuntime::default()),
             shutdown,
             system,
         })

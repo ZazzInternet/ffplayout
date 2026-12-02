@@ -9,7 +9,7 @@ use crate::{
     db::{handles, models::TextPreset},
     player::{
         controller::ChannelManager,
-        utils::{get_delta, get_media_map},
+        utils::{Media, get_delta, get_media_map},
     },
     utils::{errors::ServiceError, text::text_config},
 };
@@ -163,12 +163,22 @@ pub async fn control_state(
     let mut data_map = Map::new();
     let mut shift = 0.0;
     let mut previous_index = None;
+    // A prepared playlist plays one clip after the other, whatever the time
+    // of day is; only a playlist bound to the day is shifted against it.
+    let by_calendar = manager.schedule.is_active();
+    let clip_shift = |media: &Media| {
+        if by_calendar {
+            0.0
+        } else {
+            get_delta(&config, &media.begin.unwrap_or(0.0)).0
+        }
+    };
 
     match command {
         PlayerCtl::Back => {
             if index > 1 && current_list.len() > 1 {
                 let media = current_list[index - 2].clone();
-                (shift, _) = get_delta(&config, &media.begin.unwrap_or(0.0));
+                shift = clip_shift(&media);
 
                 info!(channel = id; "Move to last clip");
 
@@ -183,7 +193,7 @@ pub async fn control_state(
         PlayerCtl::Next => {
             if index < current_list.len() {
                 let media = current_list[index].clone();
-                (shift, _) = get_delta(&config, &media.begin.unwrap_or(0.0));
+                shift = clip_shift(&media);
 
                 info!(channel = id; "Move to next clip");
 
@@ -200,8 +210,11 @@ pub async fn control_state(
         }
     }
 
-    handles::update_stat(conn, id, &Some(current_date), shift).await?;
-    manager.channel.lock().await.time_shift = shift;
+    if !by_calendar {
+        handles::update_stat(conn, id, &Some(current_date), shift).await?;
+        manager.channel.lock().await.time_shift = shift;
+    }
+
     if let Some(index) = previous_index {
         manager.current_index.store(index, Ordering::SeqCst);
     }

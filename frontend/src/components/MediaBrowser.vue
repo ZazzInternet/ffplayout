@@ -132,7 +132,7 @@ function hostOf(url: string) {
 // entry to the end of the playlist with one click.
 function append(item: PlaylistItem) {
     playlistStore.playlist.push(item)
-    processPlaylist(playlistStore.listDate, playlistStore.playlist, false)
+    processPlaylist(playlistStore.playlist, false)
     indexStore.msgAlert('success', t('player.browserAdded'), 1)
 }
 
@@ -442,7 +442,7 @@ watch([i], () => {
                             class="media-row group grid grid-cols-[30px_minmax(0,1fr)_auto_62px] items-center border-b border-base-content/20 py-1 even:bg-base-200 hover:bg-primary/10"
                             :title="item.name"
                         >
-                            <div class="px-2" :class="{ timeHidden: configStore.playout.playlist.infinit }">
+                            <div class="px-2">
                                 <i v-if="mediaType(item.name) === 'audio'" class="bi-music-note-beamed" />
                                 <i v-else-if="mediaType(item.name) === 'video'" class="bi-film" />
                                 <i v-else-if="mediaType(item.name) === 'image'" class="bi-file-earmark-image" />

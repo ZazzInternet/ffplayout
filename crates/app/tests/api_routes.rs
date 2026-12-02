@@ -26,6 +26,8 @@ mod graphics;
 mod hardening;
 #[path = "api/ingest.rs"]
 mod ingest;
+#[path = "api/library.rs"]
+mod library;
 #[path = "api/playlist.rs"]
 mod playlist;
 #[path = "api/users.rs"]

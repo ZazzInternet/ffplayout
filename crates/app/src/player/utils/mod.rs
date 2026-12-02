@@ -217,7 +217,14 @@ pub async fn get_data_map(manager: &ChannelManager) -> Map<String, Value> {
     let current_time = time_in_seconds(&channel.timezone);
     let shift = channel.time_shift;
     let begin = media.begin.unwrap_or(0.0) - shift;
-    let played_time = current_time - begin;
+    let schedule = manager.schedule.status();
+    let mut played_time = current_time - begin;
+
+    // A clip of a prepared playlist starts at any time of day and can play
+    // over midnight.
+    if schedule.is_some() && played_time < 0.0 {
+        played_time += 86400.0;
+    }
 
     data_map.insert("index".to_string(), json!(media.index));
     data_map.insert("paused".to_string(), json!(manager.is_paused()));
@@ -265,6 +272,7 @@ pub async fn get_data_map(manager: &ChannelManager) -> Map<String, Value> {
         json!(ingest_listener.as_ref().map(|(_, backend)| backend)),
     );
     data_map.insert("mode".to_string(), json!(config.mode));
+    data_map.insert("schedule".to_string(), json!(schedule));
     data_map.insert(
         "shift".to_string(),
         json!((shift * 1000.0).round() / 1000.0),
