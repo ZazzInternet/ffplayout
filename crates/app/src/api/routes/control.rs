@@ -296,6 +296,9 @@ pub async fn media_current(
 /// - start
 /// - stop
 /// - restart
+/// - pause (show the filler, keep the outputs running)
+/// - resume
+/// - reload (adopt saved settings, keep the outputs running when possible)
 /// - status
 ///
 /// ```BASH
@@ -361,15 +364,43 @@ async fn run_process_command(
             Ok(Json("Success"))
         }
         ProcessCtl::Restart => {
-            manager.channel.lock().await.active = false;
-            manager.stop_all(false).await;
-            manager.stop_supervisor().await;
-
-            tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
-
-            manager.channel.lock().await.active = true;
-            manager.start().await?;
+            restart_channel(manager).await?;
+            Ok(Json("Success"))
+        }
+        ProcessCtl::Pause => {
+            manager.pause().await?;
+            Ok(Json("Success"))
+        }
+        ProcessCtl::Resume => {
+            manager.resume().await;
+            Ok(Json("Success"))
+        }
+        ProcessCtl::Reload => {
+            if !manager.is_alive.load(Ordering::SeqCst) {
+                manager.channel.lock().await.active = true;
+                manager.start().await?;
+            } else if manager.reload_interrupts_outputs().await {
+                restart_channel(manager).await?;
+            } else {
+                manager.request_reload().await;
+            }
             Ok(Json("Success"))
         }
     }
+}
+
+/// Close the engine with its outputs and start the channel again.
+async fn restart_channel(
+    manager: &crate::player::controller::ChannelManager,
+) -> Result<(), ServiceError> {
+    manager.channel.lock().await.active = false;
+    manager.stop_all(false).await;
+    manager.stop_supervisor().await;
+
+    tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
+
+    manager.channel.lock().await.active = true;
+    manager.start().await?;
+
+    Ok(())
 }

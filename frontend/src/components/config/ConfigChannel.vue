@@ -84,6 +84,7 @@ async function updateChannel() {
             channelOrig.value = cloneDeep(configStore.channels[i.value] ?? ({} as Channel))
 
             if (oldTimezone !== currentTimezone) {
+                configStore.restartInterrupts = true
                 configStore.showRestartModal = true
             }
 
@@ -230,7 +231,7 @@ function resetChannel() {
         </div>
         <GenericModal
             :title="t('config.restartTile')"
-            :text="t('config.restartText')"
+            :text="t(configStore.restartInterrupts ? 'config.restartText' : 'config.reloadText')"
             :show="configStore.showRestartModal"
             :modal-action="configStore.restart"
         />

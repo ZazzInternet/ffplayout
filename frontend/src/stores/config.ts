@@ -34,6 +34,8 @@ export const useConfig = defineStore('config', {
         onetimeInfo: true,
         showPlayer: true,
         showRestartModal: false,
+        /** Whether applying the saved settings closes the outputs. */
+        restartInterrupts: true,
     }),
 
     getters: {},
@@ -195,7 +197,7 @@ export const useConfig = defineStore('config', {
             const id = this.channels[this.i]?.id
 
             if (scope === 'ingest') {
-                return authFetch<{ requires_restart: boolean }>(`/api/playout/config/${id}?scope=ingest`, {
+                return authFetch<ConfigUpdate>(`/api/playout/config/${id}?scope=ingest`, {
                     method: 'PUT',
                     headers: { ...this.contentType, ...authStore.authHeader },
                     body: JSON.stringify(obj),
@@ -221,11 +223,13 @@ export const useConfig = defineStore('config', {
                 }
             }
 
-            const update = await authFetch<{ requires_restart: boolean }>(`/api/playout/config/${id}`, {
+            const update = await authFetch<ConfigUpdate>(`/api/playout/config/${id}`, {
                 method: 'PUT',
                 headers: { ...this.contentType, ...authStore.authHeader },
                 body: JSON.stringify(obj),
             })
+
+            this.restartInterrupts = update.interrupts_output ?? true
 
             return update
         },
@@ -292,7 +296,8 @@ export const useConfig = defineStore('config', {
                 await authFetch(`/api/control/${id}/process`, {
                     method: 'POST',
                     headers: { ...this.contentType, ...authStore.authHeader },
-                    body: JSON.stringify({ command: 'restart' }),
+                    // The server keeps the outputs open when the saved settings allow it.
+                    body: JSON.stringify({ command: 'reload' }),
                 }).catch((e) => {
                     indexStore.msgAlert('error', e.data, 3)
                 })

@@ -5,6 +5,15 @@ import { useI18n } from 'vue-i18n'
 import { useGraphicMetadata } from '@/composables/graphicMetadata'
 import GraphicSourceInfo from './GraphicSourceInfo.vue'
 import LogoSizeEditor from './LogoSizeEditor.vue'
+import GraphicPositionEditor from './GraphicPositionEditor.vue'
+import SliderField from './SliderField.vue'
+import {
+    formatLogoPosition,
+    formatLogoWidth,
+    logoDimensions,
+    logoPosition,
+    parseLogoSize,
+} from '@/composables/logoSize'
 import { authFetch } from '@/composables/authFetch'
 import { browseChannelPaths } from '@/composables/fileBrowser'
 import { useConfig } from '@/stores/config'
@@ -21,6 +30,45 @@ const mediaInfo = useGraphicMetadata(
     () => channel.value,
     () => form.value.logo,
 )
+const canvas = computed<[number, number]>(() => [
+    config.playoutSaved.program?.width ?? config.playoutSaved.output.width,
+    config.playoutSaved.program?.height ?? config.playoutSaved.output.height,
+])
+const sourceSize = computed<[number, number] | undefined>(() =>
+    mediaInfo.value?.width && mediaInfo.value?.height ? [mediaInfo.value.width, mediaInfo.value.height] : undefined,
+)
+// The preview shows what the engine will render for the stored size and position values.
+const logoSize = computed(() =>
+    sourceSize.value ? logoDimensions(form.value.logo_scale, sourceSize.value, canvas.value) : undefined,
+)
+const logoPixels = computed(() =>
+    logoSize.value ? logoPosition(form.value.logo_position, canvas.value, logoSize.value) : undefined,
+)
+const previewable = computed(() => canvas.value[0] > 0 && canvas.value[1] > 0 && !!form.value.logo.trim())
+
+/** Dragging, anchors and the size slider write values in the engine's own `logo_scale` / `logo_position` syntax. */
+function layout(change: { position?: [number, number]; size?: [number, number] }) {
+    if (!sourceSize.value) return
+    // An expression the preview cannot read is replaced as soon as the logo is resized.
+    let size = logoSize.value ?? sourceSize.value
+    if (change.size) {
+        form.value.logo_scale = formatLogoWidth(change.size[0], canvas.value, parseLogoSize(form.value.logo_scale).mode)
+        size = logoDimensions(form.value.logo_scale, sourceSize.value, canvas.value) ?? size
+    }
+    let position = change.position ?? logoPixels.value
+    if (change.size && change.position) {
+        // The engine rounds sizes itself; keep the distance to the nearer edge (or the centring) exact.
+        const [requested, actual] = [change.size, size]
+        position = change.position.map((value, axis) => {
+            const free = canvas.value[axis] - requested[axis]
+            if (value * 2 < free) return value
+            if (value * 2 === free) return Math.round((canvas.value[axis] - actual[axis]) / 2)
+            return canvas.value[axis] - actual[axis] - (free - value)
+        }) as [number, number]
+    }
+    if (position) form.value.logo_position = formatLogoPosition(position, canvas.value, size)
+}
+
 const browsing = ref(false)
 const busy = ref(false)
 const loaded = ref(false)
@@ -118,40 +166,57 @@ onBeforeUnmount(() => {
                 <span class="join w-full"
                     ><input v-model="form.logo" class="input input-sm join-item w-full" /><button
                         type="button"
-                        class="btn btn-sm join-item"
+                        class="btn btn-sm btn-primary join-item"
                         :aria-label="t('fileBrowser.title')"
                         @click="browsing = true"
                     >
-                        <i class="bi-folder2-open" /></button
-                ></span>
+                        <i class="bi-folder2-open" aria-hidden="true" />{{ t('graphicsEditor.browse') }}
+                    </button></span
+                >
                 <GraphicSourceInfo :info="mediaInfo" />
                 <span class="text-xs">{{ t('config.processingLogoPath') }}</span>
             </label>
-            <label class="fieldset"
-                ><span>{{ t('graphicsEditor.opacity') }}</span
-                ><input
-                    v-model.number="form.logo_opacity"
-                    type="number"
-                    min="0"
-                    max="1"
-                    step="0.01"
-                    required
-                    class="input input-sm w-36"
-            /></label>
-            <div class="fieldset">
-                <label class="flex gap-2 items-center">
-                    <input v-model="form.logo_high_quality" type="checkbox" class="toggle toggle-sm" />
-                    {{ t('graphicsPage.highQuality') }}
-                </label>
-                <p class="text-xs">{{ t('graphicsPage.qualityHelp') }}</p>
-            </div>
-            <LogoSizeEditor v-model="form.logo_scale" />
-            <label class="fieldset"
-                ><span>{{ t('graphicsEditor.position') }}</span
-                ><input v-model="form.logo_position" class="input input-sm w-full" /><span class="text-xs">{{
-                    t('config.processingLogoPosition')
-                }}</span></label
-            >
+            <GraphicPositionEditor
+                v-if="previewable && channel"
+                :channel="channel"
+                :source="form.logo"
+                :canvas="canvas"
+                :position="logoPixels ?? [0, 0]"
+                :size="logoSize"
+                :source-size="sourceSize"
+                :opacity="form.logo_opacity"
+                contain
+                @layout="layout"
+            />
+            <p v-if="previewable && logoSize && !logoPixels" role="status" class="text-xs text-warning">
+                {{ t('graphicsPage.logoPositionUnknown') }}
+            </p>
+            <p v-if="previewable && sourceSize && !logoSize" role="status" class="text-xs text-warning">
+                {{ t('graphicsPage.logoSizeUnknown') }}
+            </p>
+            <SliderField v-model="form.logo_opacity" :label="t('graphicsEditor.opacityPercent')" percent />
+            <details class="border-t border-base-content/20 pt-2">
+                <summary class="cursor-pointer text-sm font-semibold">
+                    <i class="bi-gear" aria-hidden="true" /> {{ t('graphicsEditor.advanced') }}
+                </summary>
+                <div class="grid gap-4 mt-2">
+                    <LogoSizeEditor v-model="form.logo_scale" />
+                    <label class="fieldset"
+                        ><span>{{ t('graphicsPage.logoPositionRaw') }}</span
+                        ><input v-model="form.logo_position" class="input input-sm w-full font-mono" /><span
+                            class="text-xs"
+                            >{{ t('graphicsPage.logoPositionHelp') }}</span
+                        ></label
+                    >
+                    <div class="fieldset">
+                        <label class="flex gap-2 items-center">
+                            <input v-model="form.logo_high_quality" type="checkbox" class="toggle toggle-sm" />
+                            {{ t('graphicsPage.highQuality') }}
+                        </label>
+                        <p class="text-xs">{{ t('graphicsPage.qualityHelp') }}</p>
+                    </div>
+                </div>
+            </details>
             <button class="btn btn-sm btn-primary w-fit" type="submit">{{ t('config.save') }}</button>
         </fieldset>
         <GenericModal

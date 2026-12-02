@@ -27,6 +27,12 @@ pub enum ProcessCtl {
     Start,
     Stop,
     Restart,
+    /// Show the filler instead of the schedule; the outputs keep running.
+    Pause,
+    /// Return from the filler to the schedule.
+    Resume,
+    /// Adopt the saved settings; the outputs only close when they have to.
+    Reload,
 }
 
 impl FromStr for ProcessCtl {
@@ -38,6 +44,9 @@ impl FromStr for ProcessCtl {
             "start" => Ok(Self::Start),
             "stop" => Ok(Self::Stop),
             "restart" => Ok(Self::Restart),
+            "pause" => Ok(Self::Pause),
+            "resume" => Ok(Self::Resume),
+            "reload" => Ok(Self::Reload),
             _ => Err(format!("Command '{input}' not found!")),
         }
     }
@@ -50,6 +59,9 @@ impl fmt::Display for ProcessCtl {
             Self::Start => write!(f, "start"),
             Self::Stop => write!(f, "stop"),
             Self::Restart => write!(f, "restart"),
+            Self::Pause => write!(f, "pause"),
+            Self::Resume => write!(f, "resume"),
+            Self::Reload => write!(f, "reload"),
         }
     }
 }
@@ -134,6 +146,15 @@ pub async fn control_state(
             ));
         }
     };
+
+    // The filler of a paused channel is not part of the schedule.
+    if manager.is_paused() {
+        return Ok(Map::from_iter([
+            ("operation".to_string(), json!("ignored")),
+            ("reason".to_string(), json!("paused")),
+        ]));
+    }
+
     let config = manager.config.read().await.clone();
     let id = config.general.channel_id;
     let current_date = manager.current_date.lock().await.clone();

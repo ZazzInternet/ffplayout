@@ -90,6 +90,12 @@ impl PlaybackControl {
         self.notify_activity();
     }
 
+    /// Withdraw an interruption that no clip has consumed, so that it cannot
+    /// skip the clip that starts next.
+    pub fn clear_skip_current(&self) {
+        self.skip_current.store(false, Ordering::SeqCst);
+    }
+
     pub fn restart_playout(&self) {
         self.restart.store(true, Ordering::SeqCst);
         self.notify_activity();

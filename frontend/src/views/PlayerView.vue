@@ -552,6 +552,39 @@ async function savePlaylist(save: boolean) {
     }
 }
 
+const saving = ref(false)
+
+async function saveCurrent() {
+    if (saving.value) return
+
+    saving.value = true
+    targetDate.value = listDate.value
+
+    try {
+        await savePlaylist(true)
+    } finally {
+        saving.value = false
+    }
+}
+
+function discardChanges() {
+    playlistStore.playlist.length = 0
+    playlistTable.value?.getPlaylist()
+}
+
+// Saving is what puts the edits on air, so it gets the usual shortcut too.
+function saveShortcut(event: KeyboardEvent) {
+    if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 's') return
+    if (configStore.playout.processing.mode !== 'playlist') return
+
+    event.preventDefault()
+
+    if (playlistStore.hasUnsavedChanges && playlistStore.playlist.length > 0) saveCurrent()
+}
+
+onMounted(() => window.addEventListener('keydown', saveShortcut))
+onBeforeUnmount(() => window.removeEventListener('keydown', saveShortcut))
+
 async function deletePlaylist(del: boolean) {
     showDeleteModal.value = false
 
@@ -626,71 +659,125 @@ async function deletePlaylist(del: boolean) {
             </div>
         </div>
 
-        <div v-if="configStore.playout.processing.mode === 'playlist'" class="h-16 join flex justify-end p-3">
-            <button class="btn btn-sm btn-primary join-item" :title="t('player.copy')" @click="showCopyModal = true">
-                <i class="bi-files" />
-            </button>
-            <button
-                v-if="!configStore.playout.playlist.infinit"
-                class="btn btn-sm btn-primary join-item"
-                :title="t('player.loop')"
-                @click="loopClips()"
-            >
-                <i class="bi-view-stacked" />
-            </button>
-            <button
-                class="btn btn-sm btn-primary join-item"
-                :title="t('player.remote')"
-                @click="showSourceModal = true"
-            >
-                <i class="bi-file-earmark-plus" />
-            </button>
-            <button class="btn btn-sm btn-primary join-item" :title="t('web.addToPlaylist')" @click="openWebModal">
-                <i class="bi-globe" />
-            </button>
-            <button
-                class="btn btn-sm btn-primary join-item"
-                :title="t('ingest.addToPlaylist')"
-                :aria-label="t('ingest.addToPlaylist')"
-                @click="openIngestModal"
-            >
-                <i class="bi-broadcast" />
-            </button>
-            <button
-                class="btn btn-sm btn-primary join-item"
-                :title="t('player.import')"
-                @click="showImportModal = true"
-            >
-                <i class="bi-file-text" />
-            </button>
-            <button
-                class="btn btn-sm btn-primary join-item"
-                :title="t('player.generate')"
-                @click="(mediaStore.getTree('', true), (showPlaylistGenerator = true))"
-            >
-                <i class="bi-sort-down-alt" />
-            </button>
-            <button
-                class="btn btn-sm btn-primary join-item"
-                :title="t('player.reset')"
-                @click=";((playlistStore.playlist.length = 0), playlistTable.getPlaylist())"
-            >
-                <i class="bi-arrow-counterclockwise" />
-            </button>
-            <button
-                class="btn btn-sm btn-primary join-item"
-                :title="t('player.save')"
-                @click=";((targetDate = listDate), savePlaylist(true))"
-            >
-                <i class="bi-download" />
-            </button>
-            <button
-                class="btn btn-sm btn-primary join-item"
-                :title="t('player.deletePlaylist')"
-                @click="showDeleteModal = true"
-            >
-                <i class="bi-trash" />
-            </button>
+        <div
+            v-if="configStore.playout.processing.mode === 'playlist'"
+            class="flex min-h-16 flex-wrap items-center gap-2 p-3"
+        >
+            <div class="join">
+                <button
+                    class="btn btn-sm join-item"
+                    :title="t('player.remote')"
+                    :aria-label="t('player.remote')"
+                    @click="showSourceModal = true"
+                >
+                    <i class="bi-plus-lg" aria-hidden="true" />
+                    <span class="hidden lg:inline">{{ t('player.addSource') }}</span>
+                </button>
+                <!-- Web pages and live inputs are dragged from the media list where there is one. -->
+                <template v-if="width <= 739">
+                    <button
+                        class="btn btn-sm join-item"
+                        :title="t('web.addToPlaylist')"
+                        :aria-label="t('web.addToPlaylist')"
+                        @click="openWebModal"
+                    >
+                        <i class="bi-globe" aria-hidden="true" />
+                    </button>
+                    <button
+                        class="btn btn-sm join-item"
+                        :title="t('ingest.addToPlaylist')"
+                        :aria-label="t('ingest.addToPlaylist')"
+                        @click="openIngestModal"
+                    >
+                        <i class="bi-broadcast" aria-hidden="true" />
+                    </button>
+                </template>
+            </div>
+            <div class="join">
+                <button
+                    class="btn btn-sm join-item"
+                    :title="t('player.import')"
+                    :aria-label="t('player.import')"
+                    @click="showImportModal = true"
+                >
+                    <i class="bi-file-earmark-arrow-up" aria-hidden="true" />
+                    <span class="hidden xl:inline">{{ t('player.importShort') }}</span>
+                </button>
+                <button
+                    class="btn btn-sm join-item"
+                    :title="t('player.generate')"
+                    :aria-label="t('player.generate')"
+                    @click="(mediaStore.getTree('', true), (showPlaylistGenerator = true))"
+                >
+                    <i class="bi-magic" aria-hidden="true" />
+                    <span class="hidden xl:inline">{{ t('player.generateShort') }}</span>
+                </button>
+                <button
+                    v-if="!configStore.playout.playlist.infinit"
+                    class="btn btn-sm join-item"
+                    :title="t('player.loop')"
+                    :aria-label="t('player.loop')"
+                    @click="loopClips()"
+                >
+                    <i class="bi-repeat" aria-hidden="true" />
+                    <span class="hidden xl:inline">{{ t('player.loopShort') }}</span>
+                </button>
+            </div>
+            <div class="join">
+                <button
+                    class="btn btn-sm join-item"
+                    :title="t('player.copy')"
+                    :aria-label="t('player.copy')"
+                    @click="showCopyModal = true"
+                >
+                    <i class="bi-calendar-plus" aria-hidden="true" />
+                    <span class="hidden xl:inline">{{ t('player.copyShort') }}</span>
+                </button>
+                <button
+                    class="btn btn-sm join-item hover:btn-error"
+                    :title="t('player.deletePlaylist')"
+                    :aria-label="t('player.deletePlaylist')"
+                    @click="showDeleteModal = true"
+                >
+                    <i class="bi-trash" aria-hidden="true" />
+                    <span class="hidden xl:inline">{{ t('player.delete') }}</span>
+                </button>
+            </div>
+
+            <div class="ms-auto flex flex-wrap items-center justify-end gap-2">
+                <span
+                    v-if="playlistStore.hasUnsavedChanges"
+                    class="flex items-center gap-1.5 text-sm font-semibold text-warning"
+                    role="status"
+                >
+                    <i class="bi-exclamation-circle-fill" aria-hidden="true" />
+                    {{ t('player.unsavedHint') }}
+                </span>
+                <button
+                    v-if="playlistStore.hasUnsavedChanges"
+                    class="btn btn-sm btn-ghost"
+                    :title="t('player.reset')"
+                    @click="discardChanges"
+                >
+                    <i class="bi-arrow-counterclockwise" aria-hidden="true" />
+                    {{ t('player.discard') }}
+                </button>
+                <button
+                    class="btn btn-sm"
+                    :class="playlistStore.hasUnsavedChanges ? 'btn-warning save-attention' : 'btn-outline'"
+                    :title="`${t('player.save')} (Ctrl+S)`"
+                    :disabled="saving || playlistStore.playlist.length === 0"
+                    @click="saveCurrent"
+                >
+                    <span v-if="saving" class="loading loading-spinner loading-xs" aria-hidden="true" />
+                    <i
+                        v-else
+                        :class="playlistStore.hasUnsavedChanges ? 'bi-cloud-arrow-up-fill' : 'bi-check2-circle'"
+                        aria-hidden="true"
+                    />
+                    {{ t(playlistStore.hasUnsavedChanges ? 'player.saveChanges' : 'player.saved') }}
+                </button>
+            </div>
         </div>
 
         <GenericModal

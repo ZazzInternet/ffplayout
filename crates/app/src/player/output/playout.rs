@@ -2,7 +2,7 @@ use std::{
     fmt,
     path::{Path, PathBuf},
     sync::{PoisonError, atomic::Ordering},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use ff_engine::{
@@ -17,12 +17,13 @@ use crate::{
     db::{handles, models::web_page_id},
     file::norm_abs_path,
     player::{
-        controller::{ChannelManager, ProcessingGuard, loudness_config},
+        controller::{ChannelManager, ProcessingGuard, RunningConfigGuard, loudness_config},
         graphics::manual,
         ingest::{self, ingest_source_id},
         input::source_generator,
         process_diagnostics::ProcessDiagnostics,
-        utils::{Media, sec_to_time},
+        restart::requires_engine_restart,
+        utils::{Media, sec_to_time, time_in_seconds},
         web::{self, WebSessionState},
     },
     utils::{
@@ -38,6 +39,11 @@ const PROGRAM_STALL_TIMEOUT: Duration = Duration::from_secs(60);
 const PROGRAM_STALL_CHECK_INTERVAL: Duration = Duration::from_secs(5);
 /// Length of the black clips that bridge the time until a web page is loaded.
 const WEB_LOADING_STEP: f64 = 1.0;
+/// Length of one black and silent step while a paused channel has no filler.
+const HOLD_DUMMY_SECONDS: f64 = 60.0;
+/// A filler that returns this quickly did not play.
+const HOLD_FAILED_STEP: Duration = Duration::from_millis(200);
+const HOLD_RETRY_PAUSE: Duration = Duration::from_millis(250);
 
 pub(crate) fn logo_config(config: &PlayoutConfig) -> Option<LogoConfig> {
     config.processing.add_logo.then(|| LogoConfig {
@@ -349,10 +355,45 @@ async fn play_loop(
     // an error return, and a pending preroll is cancelled.
     let _web_sessions = WebSessionsGuard(manager.web.clone());
     let mut _web_preroll: Option<DropGuard> = None;
+    // Settings adopted by a reload replace the ones this run started with.
+    let mut running = config.clone();
+    let mut _reloaded_config: Option<RunningConfigGuard> = None;
     manager.graphics.resume();
     manual::begin_restore(&manager).await;
 
-    while let Some(node) = node_sources.next().await {
+    loop {
+        if manager.take_reload().await {
+            if let Some((reloaded, guard)) = adopt_saved_config(&manager, &running).await {
+                running = reloaded;
+                _reloaded_config = Some(guard);
+            }
+
+            manager.list_init.store(true, Ordering::SeqCst);
+            node_sources = source_generator(manager.clone()).await;
+        }
+
+        let config = &running;
+
+        if manager.enter_hold().await {
+            // No scheduled page is on air or about to be while the filler plays.
+            _web_preroll = None;
+            manager.web.retain(&[]);
+
+            match hold_on_filler(&manager, playout, cancel_token.as_ref()).await? {
+                HoldEnd::Resumed => {
+                    info!(channel = id; "Resumed; reinitialize playlist at current time");
+                    manager.list_init.store(true, Ordering::SeqCst);
+                    node_sources = source_generator(manager.clone()).await;
+                    continue;
+                }
+                HoldEnd::Ended => break,
+            }
+        }
+
+        let Some(node) = node_sources.next().await else {
+            break;
+        };
+
         *manager.current_media.lock().await = Some(node.clone());
 
         if cancel_token
@@ -485,11 +526,7 @@ async fn play_loop(
                 // channel and request the process-wide shutdown. Returning
                 // lets `player()` finish the engine before `main` stops all
                 // remaining channels.
-                info!(channel = id;
-                    "Desktop player window closed; shutting down ffplayout"
-                );
-                manager.channel.lock().await.active = false;
-                request_shutdown(&manager.shutdown);
+                close_desktop_channel(&manager).await;
                 return Ok(());
             }
         }
@@ -503,6 +540,154 @@ async fn play_loop(
     }
 
     Ok(())
+}
+
+/// Deactivates a channel whose desktop window was closed and shuts ffplayout down.
+async fn close_desktop_channel(manager: &ChannelManager) {
+    info!(channel = manager.id;
+        "Desktop player window closed; shutting down ffplayout"
+    );
+    manager.channel.lock().await.active = false;
+    request_shutdown(&manager.shutdown);
+}
+
+/// Adopts the saved settings in the running play loop.
+///
+/// Returns `None` when the saved settings need a fresh engine. The sources
+/// are read again either way, and the engine keeps its settings until the
+/// channel is restarted.
+async fn adopt_saved_config(
+    manager: &ChannelManager,
+    running: &PlayoutConfig,
+) -> Option<(PlayoutConfig, RunningConfigGuard)> {
+    let id = manager.id;
+    let saved = manager.config.read().await.clone();
+
+    if requires_engine_restart(running, &saved) {
+        warn!(channel = id;
+            "Saved settings need a channel restart; only the schedule is reloaded"
+        );
+
+        return None;
+    }
+
+    if manager.output_status.supports_live_updates()
+        && !manager.outputs_applied(&saved)
+        && let Err(error) = super::update_outputs(manager, &saved)
+    {
+        error!(channel = id; "Output update failed while reloading: {error}");
+    }
+
+    manager
+        .storage
+        .fill_filler_list(&saved, Some(manager.filler_list.clone()))
+        .await;
+    manager.filler_index.store(0, Ordering::SeqCst);
+    info!(channel = id; "Reloaded settings without interrupting the outputs");
+
+    let guard = manager.track_running_config(saved.clone());
+
+    Some((saved, guard))
+}
+
+/// How a pause ended.
+enum HoldEnd {
+    /// The operator resumed the schedule.
+    Resumed,
+    /// The channel is stopping.
+    Ended,
+}
+
+/// Shows the filler while the channel is paused.
+///
+/// The engine keeps encoding, so the outputs and everyone receiving them
+/// stay connected. The schedule continues at the current time afterwards.
+async fn hold_on_filler(
+    manager: &ChannelManager,
+    playout: &AsyncPlayout,
+    cancel_token: Option<&CancellationToken>,
+) -> Result<HoldEnd, ServiceError> {
+    let id = manager.id;
+
+    info!(channel = id; "Paused; play the filler until the channel is resumed");
+
+    loop {
+        if cancel_token.is_some_and(CancellationToken::is_cancelled)
+            || !manager.is_alive.load(Ordering::SeqCst)
+        {
+            return Ok(HoldEnd::Ended);
+        }
+
+        if manager.leave_hold().await {
+            return Ok(HoldEnd::Resumed);
+        }
+
+        let node = hold_media(manager).await;
+        let options = ClipPlaybackOptions {
+            duration_seconds: playout_duration(&node),
+            ..ClipPlaybackOptions::default()
+        };
+        let started = Instant::now();
+
+        *manager.current_media.lock().await = Some(node.clone());
+        info!(channel = id;
+            "Play while paused: <span class=\"log-addr\">{}</span>",
+            if node.source.is_empty() { "dummy-generation" } else { &node.source }
+        );
+
+        let result = playout
+            .play_clip(node.source, options)
+            .await
+            .map_err(engine_error)?;
+
+        if result == ClipResult::Stopped {
+            close_desktop_channel(manager).await;
+
+            return Ok(HoldEnd::Ended);
+        }
+
+        // A filler that cannot play must not turn the pause into a busy loop.
+        if started.elapsed() < HOLD_FAILED_STEP && manager.is_paused() {
+            sleep(HOLD_RETRY_PAUSE).await;
+        }
+    }
+}
+
+/// The next filler clip, or black and silence when no filler is configured.
+async fn hold_media(manager: &ChannelManager) -> Media {
+    let filler = {
+        let fillers = manager.filler_list.lock().await;
+        let index = manager
+            .filler_index
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |i| {
+                Some(if i + 1 >= fillers.len() { 0 } else { i + 1 })
+            })
+            .unwrap_or(0);
+
+        fillers.get(index).cloned()
+    };
+    let mut node = filler.unwrap_or_default();
+
+    if !node.source.is_empty()
+        && node.probe.is_none()
+        && let Err(error) = node.add_probe(false).await
+    {
+        error!(channel = manager.id; "{error:?}");
+    }
+
+    if node.source.is_empty() || node.duration <= 0.0 {
+        node.duration = HOLD_DUMMY_SECONDS;
+    }
+
+    let channel = manager.channel.lock().await;
+
+    node.seek = 0.0;
+    node.out = node.duration;
+    node.is_placeholder = true;
+    // The status reports the time played since this clip began.
+    node.begin = Some(time_in_seconds(&channel.timezone) + channel.time_shift);
+
+    node
 }
 
 /// Stops all browser sessions of a channel when its play loop ends.

@@ -236,7 +236,7 @@ onUnmounted(() => {
     </div>
     <GenericModal
         :title="t('config.restartTile')"
-        :text="t('config.restartText')"
+        :text="t(configStore.restartInterrupts ? 'config.restartText' : 'config.reloadText')"
         :show="configStore.showRestartModal"
         :modal-action="configStore.restart"
     />

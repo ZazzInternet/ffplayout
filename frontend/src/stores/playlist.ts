@@ -56,6 +56,8 @@ export const usePlaylist = defineStore('playlist', {
         elapsedSec: 0,
         shift: 0,
         playoutIsRunning: false,
+        /** The filler is on air instead of the schedule; the outputs keep running. */
+        paused: false,
         last_channel: 0,
         firstLoad: true,
         scrollToItem: false,
@@ -141,6 +143,7 @@ export const usePlaylist = defineStore('playlist', {
 
         setStatus(item: PlayoutStatus) {
             this.playoutIsRunning = true
+            this.paused = item.paused ?? false
             this.current = item.media
             this.currentIndex = item.index
             this.elapsedSec = item.elapsed

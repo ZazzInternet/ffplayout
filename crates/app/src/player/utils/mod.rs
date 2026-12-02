@@ -220,6 +220,7 @@ pub async fn get_data_map(manager: &ChannelManager) -> Map<String, Value> {
     let played_time = current_time - begin;
 
     data_map.insert("index".to_string(), json!(media.index));
+    data_map.insert("paused".to_string(), json!(manager.is_paused()));
     data_map.insert("ingest".to_string(), json!(ingest_is_alive));
     let ingest_control = playback_control.live_ingest();
     let statuses = ingest_control.snapshot();

@@ -3,23 +3,38 @@ import { computed, ref, watch } from 'vue'
 import { useElementSize } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import {
+    graphicAnchorOf,
+    graphicAnchorPosition,
+    graphicContainPosition,
     graphicDragPosition,
     graphicFitSize,
     graphicResizeFromCorner,
+    graphicScaleLayout,
+    graphicScalePercent,
     graphicSnapPosition,
     graphicSelectionRect,
+    type GraphicAnchor,
 } from '@/composables/graphicsLayout'
 import { createFilePreviewUrl } from '@/composables/fileAccess'
+import AnchorGrid from './AnchorGrid.vue'
+import SliderField from './SliderField.vue'
 
-const props = defineProps<{
-    channel: number
-    source: string
-    canvas: [number, number]
-    position: [number, number]
-    size?: [number, number]
-    sourceSize?: [number, number]
-    opacity?: number
-}>()
+const props = withDefaults(
+    defineProps<{
+        channel: number
+        source: string
+        canvas: [number, number]
+        position: [number, number]
+        size?: [number, number]
+        sourceSize?: [number, number]
+        opacity?: number
+        /** Keep the graphic inside the canvas (the program logo cannot leave the frame). */
+        contain?: boolean
+        /** Offer the size slider, corner handles and "fit" (false when only the position can change). */
+        resizable?: boolean
+    }>(),
+    { resizable: true },
+)
 const emit = defineEmits<{
     layout: [value: { position?: [number, number]; size?: [number, number] }]
 }>()
@@ -41,8 +56,15 @@ const dragging = ref<{
 const isVideo = computed(() => !/\.(png|gif|jpe?g|webp|bmp|tiff?|avif|ico)$/i.test(props.source))
 const dimensions = computed(() => props.size ?? props.sourceSize)
 const aspect = computed(() => props.sourceSize ?? dimensions.value)
-const canResize = computed(() => positiveSize(dimensions.value) && positiveSize(aspect.value))
-const canFit = computed(() => !!props.source && positiveSize(aspect.value))
+const canMove = computed(() => positiveSize(dimensions.value) && positiveSize(aspect.value))
+const canResize = computed(() => props.resizable && canMove.value)
+const canFit = computed(() => props.resizable && !!props.source && positiveSize(aspect.value))
+const anchor = computed(() =>
+    positiveSize(dimensions.value) ? graphicAnchorOf(props.position, dimensions.value, props.canvas) : undefined,
+)
+const percent = computed(() =>
+    positiveSize(dimensions.value) ? graphicScalePercent(dimensions.value, props.canvas) : 0,
+)
 const style = computed(() => ({
     left: `${(props.position[0] / props.canvas[0]) * 100}%`,
     top: `${(props.position[1] / props.canvas[1]) * 100}%`,
@@ -103,7 +125,7 @@ function positiveSize(value?: [number, number]): value is [number, number] {
 }
 
 function down(event: PointerEvent, mode: 'move' | 'resize' | 'resize-start' = 'move') {
-    if (event.button !== 0 || !canResize.value) return
+    if (event.button !== 0 || !(mode === 'move' ? canMove.value : canResize.value)) return
     dragging.value = {
         pointer: event.pointerId,
         x: event.clientX,
@@ -133,7 +155,7 @@ function move(event: PointerEvent) {
             preview,
         )
         guides.value = snapped.guides
-        emit('layout', { position: snapped.position })
+        emit('layout', { position: contained(snapped.position, drag.size) })
     }
 }
 
@@ -146,7 +168,7 @@ function resize(
     fromStart: boolean,
 ) {
     const result = graphicResizeFromCorner(position, size, delta, props.canvas, preview, source, fromStart)
-    emit('layout', result)
+    emit('layout', { size: result.size, position: contained(result.position, result.size) })
 }
 
 function endDrag() {
@@ -176,7 +198,11 @@ function key(event: KeyboardEvent, mode: 'move' | 'resize' | 'resize-start' = 'm
             mode === 'resize-start',
         )
     } else if (mode === 'move') {
-        emit('layout', { position: [props.position[0] + direction[0] * step, props.position[1] + direction[1] * step] })
+        const next: [number, number] = [
+            props.position[0] + direction[0] * step,
+            props.position[1] + direction[1] * step,
+        ]
+        emit('layout', { position: dimensions.value ? contained(next, dimensions.value) : next })
     }
 }
 
@@ -189,15 +215,30 @@ function fit() {
     }) as [number, number]
     emit('layout', { size, position })
 }
+
+function contained(position: [number, number], size: [number, number]): [number, number] {
+    return props.contain ? graphicContainPosition(position, size, props.canvas) : position
+}
+
+function place(target: GraphicAnchor) {
+    if (!positiveSize(dimensions.value)) return
+    emit('layout', { position: graphicAnchorPosition(target, dimensions.value, props.canvas) })
+}
+
+function scale(value: number) {
+    if (!canResize.value) return
+    const result = graphicScaleLayout(props.position, dimensions.value!, aspect.value!, props.canvas, value)
+    emit('layout', { size: result.size, position: contained(result.position, result.size) })
+}
 </script>
 
 <template>
     <div class="sm:col-span-2 min-w-0">
         <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
             <p class="text-sm font-semibold">{{ t('graphicsCanvas.title') }} · {{ canvas[0] }} × {{ canvas[1] }}</p>
-            <button type="button" class="btn btn-xs" :disabled="!canFit" @click="fit">
-                {{ t('graphicsCanvas.fit') }}
-            </button>
+            <p v-if="source && dimensions" class="text-xs tabular-nums text-base-content/70" role="status">
+                X {{ position[0] }} · Y {{ position[1] }} · {{ dimensions[0] }} × {{ dimensions[1] }} px
+            </p>
         </div>
         <div
             ref="surface"
@@ -273,7 +314,33 @@ function fit() {
                 </button>
             </template>
         </div>
-        <p class="text-xs text-base-content/70 mt-1">{{ t('graphicsCanvas.help') }}</p>
+        <div class="flex flex-wrap items-center gap-3 mt-2">
+            <AnchorGrid :active="anchor" :disabled="!source || !canMove" @select="place" />
+            <div v-if="resizable" class="flex-1 min-w-40">
+                <SliderField
+                    :model-value="percent"
+                    :label="t('graphicsCanvas.scale')"
+                    :min="1"
+                    :max="100"
+                    :hard-max="null"
+                    :step="0.5"
+                    unit="%"
+                    :disabled="!canResize"
+                    @update:model-value="scale"
+                />
+                <button type="button" class="btn btn-xs mt-1" :disabled="!canFit" @click="fit">
+                    <i class="bi-arrows-fullscreen" aria-hidden="true" />{{ t('graphicsCanvas.fit') }}
+                </button>
+            </div>
+            <p v-else class="flex-1 min-w-40 text-xs text-base-content/70">{{ t('graphicsCanvas.anchorHelp') }}</p>
+        </div>
+        <p v-if="source && !canMove && !failed" class="text-xs text-base-content/70 mt-1">
+            {{ t('graphicsCanvas.sizeUnknown') }}
+        </p>
+        <details class="mt-1">
+            <summary class="cursor-pointer text-xs text-base-content/70">{{ t('graphicsCanvas.helpTitle') }}</summary>
+            <p class="text-xs text-base-content/70 mt-1">{{ t('graphicsCanvas.help') }}</p>
+        </details>
         <p v-if="selection?.compact" class="text-xs text-base-content/70">{{ t('graphicsCanvas.compact') }}</p>
         <p v-if="failed" class="text-xs text-warning">{{ t('graphicsCanvas.unavailable') }}</p>
     </div>

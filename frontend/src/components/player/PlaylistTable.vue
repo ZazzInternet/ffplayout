@@ -49,7 +49,8 @@ const { currentIndex, listDate, playoutIsRunning, scrollToItem } = storeToRefs(u
 
 const scrollPending = ref(false)
 const activeRowIndex = computed(() => {
-    if (!playoutIsRunning.value) return -1
+    // The filler of a paused channel is no row of the playlist.
+    if (!playoutIsRunning.value || playlistStore.paused) return -1
     if (playlistStore.ingestRuns && configStore.playoutSaved.processing.mode === 'playlist') {
         return scheduledRowIndex(
             playlistStore.liveScheduledClip,

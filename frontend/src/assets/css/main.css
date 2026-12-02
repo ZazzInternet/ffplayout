@@ -306,3 +306,26 @@ multiselect customization
     opacity: 0.5 !important;
     transition: 0.3s;
 }
+
+/* Unsaved playlist edits are not on air yet: let the save button ask for the click. */
+.save-attention {
+    animation: save-attention 1.6s ease-out infinite;
+}
+
+@keyframes save-attention {
+    0% {
+        box-shadow: 0 0 0 0 color-mix(in oklab, var(--color-warning) 70%, transparent);
+    }
+    70%,
+    100% {
+        box-shadow: 0 0 0 10px transparent;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .save-attention {
+        animation: none;
+        outline: 2px solid var(--color-warning);
+        outline-offset: 2px;
+    }
+}
