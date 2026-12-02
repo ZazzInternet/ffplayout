@@ -264,6 +264,7 @@ export default {
         volume: '音量',
         mute: '静音',
         navigationDisabledLive: '直播接入期间不可进行节目单导航。',
+        firstClip: '正在播出的是第一个片段，没有上一个片段。',
         unlockControls: '解锁控制',
         lockControls: '锁定控制',
         controlsLocked: '请先解锁播出控制，才能使用此控制。',

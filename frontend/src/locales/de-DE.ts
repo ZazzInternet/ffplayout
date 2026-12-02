@@ -275,6 +275,7 @@ export default {
         volume: 'Lautstärke',
         mute: 'Stummschalten',
         navigationDisabledLive: 'Während einer Live-Übertragung ist die Playlist-Navigation deaktiviert.',
+        firstClip: 'Der laufende Clip ist der erste; es gibt keinen vorherigen Clip.',
         unlockControls: 'Steuerung entsperren',
         lockControls: 'Steuerung sperren',
         controlsLocked: 'Entsperre die Playout-Steuerung, um dieses Bedienelement zu verwenden.',
