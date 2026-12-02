@@ -474,8 +474,16 @@ export default {
         sendFailed: 'O envio falhou...',
     },
     log: {
-        download: 'Baixar arquivo de registro',
+        download: 'Baixar',
         reload: 'Recarregar',
+        minLevel: 'Nível mínimo mostrado',
+        levels: {
+            DEBUG: 'Depuração e acima',
+            INFO: 'Informação e acima',
+            WARN: 'Avisos e erros',
+            ERROR: 'Somente erros',
+            FATAL: 'Somente fatais',
+        },
     },
     config: {
         stopThresholdLabel: 'Limite de parada',
@@ -593,7 +601,7 @@ export default {
         extensions: 'Extensões Extras',
         save: 'Salvar',
         delete: 'Excluir',
-        updateChannelSuccess: 'Atualização da configuração do canal bem-sucedida!',
+        updateChannelSuccess: 'Canal salvo.',
         updateChannelFailed: 'Falha na atualização da configuração do canal!',
         errorChannelDelete: 'O primeiro canal não pode ser excluído.',
         deleteChannelSuccess: 'Configuração do canal excluída.',
@@ -840,6 +848,16 @@ export default {
         playlistsPathHelp:
             'Uma pasta local toca playlists prontas pela agenda; um arquivo .json ou um endereço toca essa playlist fixa.',
         playlistsPathFolder: 'Não é usado enquanto o canal toca uma pasta.',
+        serviceActive: 'ativo',
+        serviceOff: 'não configurado',
+        removePassword: 'Remover a senha',
+        removeToken: 'Remover o token',
+        sendTestMail: 'Enviar e-mail de teste',
+        testMailHelp: 'Vai para o e-mail da sua conta.',
+        testMailSaveFirst: 'Salve as alterações antes; o teste usa as configurações salvas.',
+        testMailNeedsSettings: 'Precisa de servidor, usuário e senha.',
+        testMailSent: 'E-mail de teste enviado para {recipient}.',
+        testMailFailed: 'Falha no e-mail de teste: {error}',
     },
     audio: {
         title: 'Áudio',
@@ -900,6 +918,7 @@ export default {
         token: 'Token de configuração',
         tokenHelp:
             "Exibido na saída do console do ffplayout no servidor, por exemplo: journalctl -u ffplayout | grep 'Setup token'",
+        firstChannelPaths: 'Pastas do primeiro canal',
     },
     user: {
         title: 'Configuração de usuário',
@@ -913,7 +932,6 @@ export default {
         currentPassHelp: 'Necessária para alterar a sua própria senha ou o seu endereço de e-mail.',
         confirmPass: 'Confirmar Senha',
         save: 'Salvar',
-        admin: 'Administrador',
         twoFactor: 'Autenticação de dois fatores',
         deleteNotPossible: 'Excluir o usuário atual não é possível!',
         deleteSuccess: 'Usuário deletado com sucesso!',
@@ -923,6 +941,15 @@ export default {
         mismatch: 'Senhas não coincidem!',
         updateSuccess: 'Perfil do usuário atualizado.',
         updateFailed: 'Atualização do perfil do usuário falhou!',
+        role: 'Papel',
+        roleOwn: 'Você não pode mudar o próprio papel.',
+        roleHelp_user: 'Opera, edita playlists e mídia dos canais atribuídos.',
+        roleHelp_channel_admin: 'Também altera as configurações dos canais atribuídos.',
+        roleHelp_global_admin: 'Tem todos os canais e administra usuários, canais e o servidor.',
+        twoFactorNeedsMail:
+            'O login em dois fatores envia os códigos por e-mail; configure antes o servidor de e-mail.',
+        twoFactorMailLink: 'Abrir configurações de e-mail',
+        deleteQuestion: 'Excluir o usuário "{name}"? As sessões abertas terminam na hora.',
     },
     nav: {
         skip: 'Ir para o conteúdo',
@@ -1000,6 +1027,9 @@ export default {
             'Excluir o canal “{name}” e suas configurações? Os arquivos de mídia e as playlists permanecem no disco.',
         manageChannels: 'Crie ou exclua canais nas configurações do sistema',
         channelIdentityHelp: 'Nome, prévia e locais de armazenamento deste canal.',
+        defaultChannelName: 'Canal {id}',
+        renameChannel: 'Nome do canal',
+        openPlayer: 'Abrir o player',
     },
     web: {
         title: 'Páginas web',

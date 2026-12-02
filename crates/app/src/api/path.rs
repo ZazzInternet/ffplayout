@@ -40,6 +40,7 @@ pub fn routes() -> Router<AppState> {
                 .route("/channel/{id}", delete(remove_channel))
                 .route("/channels", get(get_all_channels))
                 .route("/global", get(get_global).put(update_global))
+                .route("/global/test-mail", post(send_test_mail))
                 .route(
                     "/graphics/{id}",
                     get(graphics_status).post(graphics_command),

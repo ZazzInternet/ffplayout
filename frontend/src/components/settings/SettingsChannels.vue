@@ -7,6 +7,7 @@ import ChannelState from '@/components/channel/ChannelState.vue'
 import ChannelZone from '@/components/channel/ChannelZone.vue'
 import TimezoneSelect from '@/components/channel/TimezoneSelect.vue'
 import GenericModal from '@/components/utils/GenericModal.vue'
+import InlineEdit from '@/components/utils/InlineEdit.vue'
 
 import { authFetch } from '@/composables/authFetch'
 import { usePolling } from '@/composables/usePolling'
@@ -40,7 +41,7 @@ function openAdd() {
     draft.value = {
         ...base,
         id,
-        name: `Channel ${id}`,
+        name: t('settings.defaultChannelName', { id }),
         // A new channel gets one HLS output with the playlist "stream". A master
         // playlist only exists with adaptive variants or subtitles.
         preview_url: `${window.location.protocol}//${window.location.host}/public/${id}/live/stream.m3u8`,
@@ -79,6 +80,23 @@ async function addChannel(confirmed: boolean) {
     }
 }
 
+/** Renames a channel; the other settings are sent as they are stored. */
+async function rename(channel: Channel, name: string) {
+    const stored = configStore.channelsRaw.find((item) => item.id === channel.id) ?? channel
+
+    try {
+        await authFetch(`/api/channel/${channel.id}`, {
+            method: 'PATCH',
+            headers: { ...configStore.contentType, ...authStore.authHeader },
+            body: JSON.stringify({ ...stored, name }),
+        })
+        await reload()
+        indexStore.msgAlert('success', t('config.updateChannelSuccess'), 2)
+    } catch (cause) {
+        indexStore.msgAlert('error', cause instanceof Error ? cause.message : t('config.updateChannelFailed'), 6)
+    }
+}
+
 async function deleteChannel(confirmed: boolean) {
     const channel = toDelete.value
     toDelete.value = undefined
@@ -90,8 +108,12 @@ async function deleteChannel(confirmed: boolean) {
             method: 'DELETE',
             headers: authStore.authHeader,
         })
-    } catch {
-        indexStore.msgAlert('error', t('config.deleteChannelFailed'), 3)
+    } catch (cause) {
+        indexStore.msgAlert(
+            'error',
+            `${t('config.deleteChannelFailed')} ${cause instanceof Error ? cause.message : ''}`,
+            6,
+        )
         return
     }
 
@@ -132,13 +154,26 @@ async function reload() {
                 <tbody>
                     <tr v-for="channel in configStore.channels" :key="channel.id">
                         <td>
-                            <RouterLink
-                                :to="{ name: 'player', params: { channel: channel.id } }"
-                                class="font-semibold link link-hover"
-                            >
-                                {{ channel.name }}
-                            </RouterLink>
-                            <div class="text-xs text-base-content/60 tabular-nums">#{{ channel.id }}</div>
+                            <div class="flex items-center gap-1">
+                                <InlineEdit
+                                    :value="channel.name"
+                                    :label="t('settings.renameChannel')"
+                                    text-class="font-semibold"
+                                    @save="rename(channel, $event)"
+                                />
+                                <RouterLink
+                                    :to="{ name: 'player', params: { channel: channel.id } }"
+                                    class="btn btn-xs btn-ghost"
+                                    :title="t('settings.openPlayer')"
+                                    :aria-label="`${t('settings.openPlayer')}: ${channel.name}`"
+                                >
+                                    <i class="bi-play-btn" aria-hidden="true" />
+                                </RouterLink>
+                            </div>
+                            <div class="text-xs text-base-content/60 tabular-nums">
+                                #{{ channel.id }}
+                                <template v-if="channel.id === 1"> · {{ t('config.errorChannelDelete') }}</template>
+                            </div>
                         </td>
                         <td><ChannelState :state="statusStore.byId[channel.id]?.state" /></td>
                         <td><ChannelZone :zone="channel.timezone" time class="text-sm" /></td>
@@ -213,6 +248,8 @@ async function reload() {
             :show="toDelete !== undefined"
             :title="t('settings.deleteChannel')"
             :text="t('settings.deleteChannelText', { name: toDelete?.name ?? '' })"
+            :confirm-label="t('config.delete')"
+            variant="danger"
             :modal-action="deleteChannel"
         />
     </div>

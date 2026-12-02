@@ -478,6 +478,14 @@ export default {
     log: {
         download: 'Protokoll herunterladen',
         reload: 'Neu laden',
+        minLevel: 'Niedrigste angezeigte Stufe',
+        levels: {
+            DEBUG: 'Debug und höher',
+            INFO: 'Info und höher',
+            WARN: 'Warnungen und Fehler',
+            ERROR: 'Nur Fehler',
+            FATAL: 'Nur fatale',
+        },
     },
     config: {
         stopThresholdLabel: 'Stopp-Schwellwert',
@@ -843,6 +851,16 @@ export default {
         playlistsPathHelp:
             'Ein lokaler Ordner spielt vorbereitete Wiedergabelisten nach Kalender; eine .json-Datei oder Adresse spielt diese feste Wiedergabeliste.',
         playlistsPathFolder: 'Wird nicht verwendet, solange der Kanal einen Ordner spielt.',
+        serviceActive: 'aktiv',
+        serviceOff: 'nicht eingerichtet',
+        removePassword: 'Passwort entfernen',
+        removeToken: 'Token entfernen',
+        sendTestMail: 'Testmail senden',
+        testMailHelp: 'Geht an die Mailadresse Ihres Kontos.',
+        testMailSaveFirst: 'Erst speichern; der Test nutzt die gespeicherten Einstellungen.',
+        testMailNeedsSettings: 'Benötigt Server, Benutzer und Passwort.',
+        testMailSent: 'Testmail an {recipient} gesendet.',
+        testMailFailed: 'Testmail fehlgeschlagen: {error}',
     },
     audio: {
         title: 'Audio',
@@ -903,6 +921,7 @@ export default {
         token: 'Setup-Token',
         tokenHelp:
             "Steht in der Konsolenausgabe von ffplayout auf dem Server, zum Beispiel: journalctl -u ffplayout | grep 'Setup token'",
+        firstChannelPaths: 'Ordner des ersten Kanals',
     },
     user: {
         title: 'Benutzer-Konfiguration',
@@ -916,7 +935,6 @@ export default {
         currentPassHelp: 'Erforderlich, um das eigene Passwort oder die eigene E-Mail-Adresse zu ändern.',
         confirmPass: 'Passwort bestätigen',
         save: 'Speichern',
-        admin: 'Administrator',
         twoFactor: 'Zwei-Faktor-Authentifizierung',
         deleteNotPossible: 'Löschen des aktuellen Benutzers nicht möglich!',
         deleteSuccess: 'Benutzer erfolgreich gelöscht!',
@@ -926,6 +944,14 @@ export default {
         mismatch: 'Passwort stimmt nicht überein!',
         updateSuccess: 'Benutzerprofil erfolgreich aktualisiert!',
         updateFailed: 'Fehler beim Aktualisieren des Benutzerprofils!',
+        role: 'Rolle',
+        roleOwn: 'Die eigene Rolle kann nicht geändert werden.',
+        roleHelp_user: 'Bedient und bearbeitet Wiedergabelisten und Medien der zugewiesenen Kanäle.',
+        roleHelp_channel_admin: 'Ändert zusätzlich die Einstellungen der zugewiesenen Kanäle.',
+        roleHelp_global_admin: 'Hat alle Kanäle und verwaltet Benutzer, Kanäle und Server.',
+        twoFactorNeedsMail: 'Die Zwei-Faktor-Anmeldung sendet Codes per Mail; zuerst den Mailserver einrichten.',
+        twoFactorMailLink: 'Mail-Einstellungen öffnen',
+        deleteQuestion: 'Benutzer „{name}“ löschen? Offene Sitzungen enden sofort.',
     },
     nav: {
         skip: 'Zum Inhalt springen',
@@ -1003,6 +1029,9 @@ export default {
             'Den Kanal „{name}“ mit seinen Einstellungen löschen? Mediendateien und Playlists bleiben auf dem Datenträger.',
         manageChannels: 'Kanäle in den Systemeinstellungen anlegen oder löschen',
         channelIdentityHelp: 'Name, Vorschau und Speicherorte dieses Kanals.',
+        defaultChannelName: 'Kanal {id}',
+        renameChannel: 'Kanalname',
+        openPlayer: 'Player öffnen',
     },
     web: {
         title: 'Webseiten',

@@ -31,6 +31,34 @@ pub struct UserUpdate {
     current_password: Option<String>,
 }
 
+/// The role to store, if a global admin changes it. Others cannot change
+/// roles; the request keeps the current one. Nobody changes their own role,
+/// so the last global admin cannot lock everyone out.
+fn changed_role(
+    user: &AuthUser,
+    id: i32,
+    current: Option<i32>,
+    requested: Option<i32>,
+) -> Result<Option<i32>, ServiceError> {
+    let Some(requested) = requested.filter(|role| Some(*role) != current) else {
+        return Ok(None);
+    };
+
+    if !user.is_global_admin() {
+        return Ok(None);
+    }
+    if user.id == id {
+        return Err(ServiceError::BadRequest(
+            "You cannot change your own role".into(),
+        ));
+    }
+    if !(1..=3).contains(&requested) {
+        return Err(ServiceError::BadRequest("Unknown role".into()));
+    }
+
+    Ok(Some(requested))
+}
+
 async fn verify_current_password(
     state: &AppState,
     id: i32,
@@ -160,6 +188,7 @@ pub async fn update_user(
     // channels. Only a global admin may change `channel_ids`.
     let update_channels = user.is_global_admin();
     let channel_ids = data.channel_ids.clone().unwrap_or_default();
+    let role_id = changed_role(&user, id, current.role_id, data.role_id)?;
     let two_factor = user.is_global_admin().then_some(data.two_factor);
     let mail = data.mail.clone();
 
@@ -187,6 +216,7 @@ pub async fn update_user(
         mail,
         password_hash,
         update_channels.then_some(channel_ids),
+        role_id,
     )
     .await?;
 
@@ -198,7 +228,7 @@ pub async fn update_user(
 
         revoke_access_tokens(id);
         info!("Password of user {id} changed, revoked {revoked} sessions");
-    } else if update_channels && user.id != id {
+    } else if (update_channels && user.id != id) || role_id.is_some() {
         // The channels of an access token are fixed when it is issued. The
         // client refreshes it and continues with the current assignments.
         revoke_access_tokens(id);
@@ -264,5 +294,41 @@ pub async fn remove_user(
             error!("{e}");
             Err(ServiceError::InternalServerError)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn admin(id: i32) -> AuthUser {
+        AuthUser {
+            id,
+            channels: vec![],
+            role: Role::GlobalAdmin,
+        }
+    }
+
+    #[test]
+    fn only_a_global_admin_changes_the_role_of_others() {
+        assert_eq!(
+            changed_role(&admin(1), 2, Some(3), Some(2)).unwrap(),
+            Some(2)
+        );
+        assert_eq!(changed_role(&admin(1), 2, Some(3), Some(3)).unwrap(), None);
+        assert_eq!(changed_role(&admin(1), 2, Some(3), None).unwrap(), None);
+        assert!(changed_role(&admin(1), 1, Some(1), Some(3)).is_err());
+        assert!(changed_role(&admin(1), 2, Some(3), Some(4)).is_err());
+
+        let channel_admin = AuthUser {
+            id: 2,
+            channels: vec![1],
+            role: Role::ChannelAdmin,
+        };
+
+        assert_eq!(
+            changed_role(&channel_admin, 2, Some(2), Some(1)).unwrap(),
+            None
+        );
     }
 }

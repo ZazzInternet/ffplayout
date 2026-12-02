@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useHead } from '@unhead/vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
@@ -34,6 +34,15 @@ const form = ref({
     timezone: browserZone(),
 })
 const tokenRequired = ref(false)
+
+/** Two-factor codes go out by mail, so it needs a complete mail server. */
+const mailReady = computed(() => Boolean(form.value.smtp_server && form.value.smtp_user && form.value.smtp_password))
+
+/** With shared storage every channel gets its own folder; the first is "1". */
+function channelPath(path: string) {
+    if (!form.value.shared || !path) return path
+    return `${path.replace(/\/+$/, '')}/1`
+}
 
 useHead({ title: t('setup.title') })
 
@@ -71,7 +80,7 @@ async function submit() {
         const response = await fetch('/api/setup', {
             method: 'POST',
             headers: { 'content-type': 'application/json;charset=UTF-8' },
-            body: JSON.stringify(form.value),
+            body: JSON.stringify({ ...form.value, two_factor: mailReady.value && form.value.two_factor }),
         })
 
         if (!response.ok) {
@@ -116,6 +125,18 @@ async function submit() {
                         {{ t('config.sharedStorage') }}
                     </label>
                 </fieldset>
+                <!-- Where the first channel keeps its files, as created by the setup. -->
+                <div v-if="form.shared" class="rounded-box border border-base-content/15 p-3 text-sm">
+                    <p class="font-semibold">{{ t('setup.firstChannelPaths') }}</p>
+                    <dl class="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
+                        <dt class="text-base-content/70">{{ t('config.playlistPath') }}</dt>
+                        <dd class="break-all font-mono">{{ channelPath(form.playlists) }}</dd>
+                        <dt class="text-base-content/70">{{ t('config.publicPath') }}</dt>
+                        <dd class="break-all font-mono">{{ channelPath(form.public) }}</dd>
+                        <dt class="text-base-content/70">{{ t('config.storagePath') }}</dt>
+                        <dd class="break-all font-mono">{{ channelPath(form.storage) }}</dd>
+                    </dl>
+                </div>
 
                 <h3 class="mt-6 text-xl">{{ t('setup.firstChannel') }}</h3>
                 <fieldset class="fieldset">
@@ -164,11 +185,17 @@ async function submit() {
                     <legend class="fieldset-legend">{{ t('setup.confirmPassword') }}</legend>
                     <input v-model="confirmPassword" type="password" class="input w-full" required />
                 </fieldset>
-                <fieldset class="fieldset mt-2">
+                <fieldset class="fieldset mt-2" :disabled="!mailReady">
                     <label class="fieldset-label text-base-content">
-                        <input v-model="form.two_factor" type="checkbox" class="checkbox" />
+                        <input
+                            :checked="mailReady && form.two_factor"
+                            type="checkbox"
+                            class="checkbox"
+                            @change="form.two_factor = ($event.target as HTMLInputElement).checked"
+                        />
                         {{ t('user.twoFactor') }}
                     </label>
+                    <p v-if="!mailReady" class="label whitespace-normal">{{ t('user.twoFactorNeedsMail') }}</p>
                 </fieldset>
 
                 <fieldset v-if="tokenRequired" class="fieldset mt-2">

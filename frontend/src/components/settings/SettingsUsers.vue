@@ -19,6 +19,13 @@ const configStore = useConfig()
 const indexStore = useIndex()
 
 const ROLES: Record<number, string> = { 1: 'global_admin', 2: 'channel_admin', 3: 'user' }
+const ROLE_CHOICES = [3, 2, 1] as const
+
+/**
+ * Codes for two-factor login go out by mail; without a complete mail server
+ * the option has no effect, so it is shown off with the reason.
+ */
+const mailReady = ref(true)
 
 const users = ref<User[]>([])
 const selected = ref<User>()
@@ -52,6 +59,11 @@ function emptyUser(): User {
 const newUser = ref(emptyUser())
 
 onMounted(async () => {
+    authFetch<GlobalSettings>('/api/global', { headers: authStore.authHeader })
+        .then((settings) => {
+            mailReady.value = Boolean(settings.smtp_server && settings.smtp_user && settings.smtp_password_set)
+        })
+        .catch(() => undefined)
     await loadUsers()
     await select(configStore.currentUser)
 })
@@ -134,7 +146,6 @@ async function addUser(confirmed: boolean) {
         return
     }
 
-    user.role_id = user.admin ? 2 : 3
     delete user.admin
 
     await authStore.inspectToken()
@@ -218,6 +229,24 @@ async function deleteUser(confirmed: boolean) {
                     <span class="badge badge-ghost">{{ t(`roles.${ROLES[selected.role_id ?? 3] ?? 'user'}`) }}</span>
                 </div>
 
+                <fieldset class="fieldset" :disabled="isSelf">
+                    <legend class="fieldset-legend">{{ t('user.role') }}</legend>
+                    <div class="join" role="radiogroup" :aria-label="t('user.role')">
+                        <label
+                            v-for="role in ROLE_CHOICES"
+                            :key="role"
+                            class="btn btn-sm join-item"
+                            :class="selected.role_id === role ? 'choice-on' : 'choice-off'"
+                        >
+                            <input v-model="selected.role_id" type="radio" class="sr-only" :value="role" />
+                            {{ t(`roles.${ROLES[role]}`) }}
+                        </label>
+                    </div>
+                    <p class="label whitespace-normal">
+                        {{ isSelf ? t('user.roleOwn') : t(`user.roleHelp_${ROLES[selected.role_id ?? 3]}`) }}
+                    </p>
+                </fieldset>
+
                 <fieldset class="fieldset">
                     <legend class="fieldset-legend">{{ t('user.mail') }}</legend>
                     <input v-model="selected.mail" type="email" name="mail" class="input w-full max-w-md" />
@@ -257,12 +286,24 @@ async function deleteUser(confirmed: boolean) {
                     <p class="label whitespace-normal">{{ t('user.currentPassHelp') }}</p>
                 </fieldset>
 
-                <fieldset class="fieldset mt-2">
+                <fieldset class="fieldset mt-2" :disabled="!mailReady">
                     <label class="fieldset-label text-base-content">
-                        <input v-model="selected.two_factor" type="checkbox" class="checkbox" />
+                        <input
+                            :checked="mailReady && selected.two_factor"
+                            type="checkbox"
+                            class="checkbox"
+                            @change="selected.two_factor = ($event.target as HTMLInputElement).checked"
+                        />
                         {{ t('user.twoFactor') }}
                     </label>
                 </fieldset>
+                <p v-if="!mailReady" class="text-xs text-base-content/70">
+                    <i class="bi-info-circle" aria-hidden="true" />
+                    {{ t('user.twoFactorNeedsMail') }}
+                    <RouterLink :to="{ name: 'settings-notifications' }" class="link">{{
+                        t('user.twoFactorMailLink')
+                    }}</RouterLink>
+                </p>
 
                 <fieldset class="fieldset">
                     <legend class="fieldset-legend">{{ t('nav.channels') }}</legend>
@@ -307,7 +348,9 @@ async function deleteUser(confirmed: boolean) {
     <GenericModal
         :show="showDeleteModal"
         :title="t('user.delete')"
-        :text="`${t('media.deleteQuestion')}:\n${selected?.username ?? ''}`"
+        :text="t('user.deleteQuestion', { name: selected?.username ?? '' })"
+        :confirm-label="t('user.delete')"
+        variant="danger"
         :modal-action="deleteUser"
     />
     <GenericModal :show="showAddModal" :title="t('user.add')" :modal-action="addUser">
@@ -352,22 +395,41 @@ async function deleteUser(confirmed: boolean) {
                     label="name"
                     value-prop="id"
                     :classes="multiSelectClasses"
+                    :disabled="newUser.role_id === 1"
                 />
+                <p v-if="newUser.role_id === 1" class="label whitespace-normal">
+                    {{ t('settings.adminAllChannels') }}
+                </p>
             </fieldset>
 
-            <fieldset class="fieldset mt-2">
-                <label class="fieldset-label text-base-content">
-                    <input v-model="newUser.admin" type="checkbox" class="checkbox" />
-                    {{ t('user.admin') }}
-                </label>
+            <fieldset class="fieldset">
+                <legend class="fieldset-legend">{{ t('user.role') }}</legend>
+                <div class="join" role="radiogroup" :aria-label="t('user.role')">
+                    <label
+                        v-for="role in ROLE_CHOICES"
+                        :key="role"
+                        class="btn btn-sm join-item"
+                        :class="newUser.role_id === role ? 'choice-on' : 'choice-off'"
+                    >
+                        <input v-model="newUser.role_id" type="radio" class="sr-only" :value="role" />
+                        {{ t(`roles.${ROLES[role]}`) }}
+                    </label>
+                </div>
+                <p class="label whitespace-normal">{{ t(`user.roleHelp_${ROLES[newUser.role_id ?? 3]}`) }}</p>
             </fieldset>
 
-            <fieldset class="fieldset mt-2">
+            <fieldset class="fieldset mt-2" :disabled="!mailReady">
                 <label class="fieldset-label text-base-content">
-                    <input v-model="newUser.two_factor" type="checkbox" class="checkbox" />
+                    <input
+                        :checked="mailReady && newUser.two_factor"
+                        type="checkbox"
+                        class="checkbox"
+                        @change="newUser.two_factor = ($event.target as HTMLInputElement).checked"
+                    />
                     {{ t('user.twoFactor') }}
                 </label>
             </fieldset>
+            <p v-if="!mailReady" class="text-xs text-base-content/70">{{ t('user.twoFactorNeedsMail') }}</p>
         </div>
     </GenericModal>
 </template>

@@ -122,7 +122,8 @@ const channelRoutes: RouteRecordRaw[] = [
 
 // Settings of the installation and of the signed-in user, independent of a channel.
 const settingsRoutes: RouteRecordRaw[] = [
-    { path: '', redirect: { name: 'settings-account' } },
+    // The gear in the header opens the overview of the server.
+    { path: '', redirect: { name: 'settings-status' } },
     {
         path: 'account',
         name: 'settings-account',

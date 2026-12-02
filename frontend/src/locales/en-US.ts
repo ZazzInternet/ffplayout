@@ -472,8 +472,16 @@ export default {
         sendFailed: 'Sending failed...',
     },
     log: {
-        download: 'Download log file',
+        download: 'Download',
         reload: 'Reload',
+        minLevel: 'Lowest level shown',
+        levels: {
+            DEBUG: 'Debug and above',
+            INFO: 'Info and above',
+            WARN: 'Warnings and errors',
+            ERROR: 'Errors only',
+            FATAL: 'Fatal only',
+        },
     },
     config: {
         stopThresholdLabel: 'Stop Threshold',
@@ -834,6 +842,16 @@ export default {
         playlistsPathHelp:
             'A local folder plays prepared playlists by calendar; a .json file or an address plays that fixed playlist.',
         playlistsPathFolder: 'Not used while the channel plays a folder.',
+        serviceActive: 'active',
+        serviceOff: 'not set up',
+        removePassword: 'Remove the password',
+        removeToken: 'Remove the token',
+        sendTestMail: 'Send test mail',
+        testMailHelp: 'Goes to the mail address of your account.',
+        testMailSaveFirst: 'Save the changes first; the test uses the saved settings.',
+        testMailNeedsSettings: 'Needs a server, a user and a password.',
+        testMailSent: 'Test mail sent to {recipient}.',
+        testMailFailed: 'Test mail failed: {error}',
     },
     audio: {
         title: 'Audio',
@@ -893,6 +911,7 @@ export default {
         token: 'Setup Token',
         tokenHelp:
             "Printed in the ffplayout console output on the server, for example: journalctl -u ffplayout | grep 'Setup token'",
+        firstChannelPaths: 'Folders of the first channel',
     },
     user: {
         title: 'User Configuration',
@@ -906,7 +925,6 @@ export default {
         currentPassHelp: 'Required to change your own password or email address.',
         confirmPass: 'Confirm Password',
         save: 'Save',
-        admin: 'Admin',
         twoFactor: 'Two-factor authentication',
         deleteNotPossible: 'Delete current user not possible!',
         deleteSuccess: 'Delete user done!',
@@ -916,6 +934,14 @@ export default {
         mismatch: 'Password mismatch!',
         updateSuccess: 'Update user profile success!',
         updateFailed: 'Update user profile failed!',
+        role: 'Role',
+        roleOwn: 'You cannot change your own role.',
+        roleHelp_user: 'Plays, edits playlists and media of the assigned channels.',
+        roleHelp_channel_admin: 'Also changes the settings of the assigned channels.',
+        roleHelp_global_admin: 'Has every channel and manages users, channels and the server.',
+        twoFactorNeedsMail: 'Two-factor login sends its codes by mail; set up the mail server first.',
+        twoFactorMailLink: 'Open mail settings',
+        deleteQuestion: 'Delete the user "{name}"? Open sessions end at once.',
     },
     nav: {
         skip: 'Skip to content',
@@ -992,6 +1018,9 @@ export default {
         deleteChannelText: 'Delete the channel “{name}” with its settings? Media files and playlists stay on the disk.',
         manageChannels: 'Create or delete channels in the system settings',
         channelIdentityHelp: 'Name, preview and storage locations of this channel.',
+        defaultChannelName: 'Channel {id}',
+        renameChannel: 'Channel name',
+        openPlayer: 'Open the player',
     },
     web: {
         title: 'Web pages',

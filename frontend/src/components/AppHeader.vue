@@ -174,7 +174,7 @@ async function logout() {
 
         <div class="flex items-center gap-1 flex-none">
             <RouterLink
-                :to="{ name: 'settings-account' }"
+                :to="{ name: 'settings-status' }"
                 class="header-button"
                 :class="{ 'is-active': route.meta.area === 'settings' }"
                 :title="t('nav.systemHelp')"
@@ -281,7 +281,7 @@ async function logout() {
 
                     <div class="menu-divider my-2" />
                     <RouterLink
-                        :to="{ name: 'settings-account' }"
+                        :to="{ name: 'settings-status' }"
                         class="menu-row"
                         :class="{ 'is-current': route.meta.area === 'settings' }"
                     >
