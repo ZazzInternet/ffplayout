@@ -1,4 +1,5 @@
 import { cloneDeep } from 'es-toolkit/object'
+import { isEqual } from 'es-toolkit/predicate'
 import { defineStore } from 'pinia'
 
 import { authFetch } from '@/composables/authFetch'
@@ -6,6 +7,9 @@ import { useAuth } from './auth'
 import { useIndex } from './index'
 import { i18n } from '../i18n'
 import { stringFormatter } from '../composables/helper'
+
+/** A part of the playout settings that one settings page edits. */
+export type PlayoutSection = keyof PlayoutConfigExt
 
 export const useConfig = defineStore('config', {
     state: () => ({
@@ -246,6 +250,46 @@ export const useConfig = defineStore('config', {
             this.restartInterrupts = update.interrupts_output ?? true
 
             return update
+        },
+
+        /**
+         * Saves the given sections of the playout settings and nothing else.
+         *
+         * Every settings page edits its own sections of one draft. The other
+         * sections are sent as they are stored, so an unsaved edit on another
+         * page is neither saved nor lost: it is put back after the reload.
+         */
+        async savePlayoutSections(sections: PlayoutSection[]) {
+            const draft = cloneDeep(this.playout)
+            const saved = cloneDeep(this.playoutSaved)
+            const payload = cloneDeep(this.playoutSaved) as PlayoutConfigExt
+
+            for (const section of sections) {
+                ;(payload as unknown as Record<string, unknown>)[section] = cloneDeep(draft[section])
+            }
+
+            const update = await this.setPlayoutConfig(payload)
+
+            await this.getPlayoutConfig()
+
+            for (const key of Object.keys(draft) as PlayoutSection[]) {
+                if (sections.includes(key) || isEqual(draft[key], saved[key])) continue
+                ;(this.playout as unknown as Record<string, unknown>)[key] = draft[key]
+            }
+
+            return update
+        },
+
+        /** Whether the given sections differ from what is stored. */
+        sectionsDirty(sections: PlayoutSection[]) {
+            return sections.some((section) => !isEqual(this.playout[section], this.playoutSaved[section]))
+        },
+
+        /** Puts the stored values of the given sections back into the draft. */
+        discardSections(sections: PlayoutSection[]) {
+            for (const section of sections) {
+                ;(this.playout as unknown as Record<string, unknown>)[section] = cloneDeep(this.playoutSaved[section])
+            }
         },
 
         async applyAudioEffects(volume: number) {

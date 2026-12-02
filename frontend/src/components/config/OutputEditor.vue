@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { isEqual } from 'es-toolkit/predicate'
 import { useOutputLabels } from '@/composables/useOutputLabels'
 import { useConfig } from '@/stores/config'
 import { encodingOwner, outputVariantNames, updateVideoOption, videoChoiceDisabled } from '@/composables/outputEncoding'
@@ -123,12 +124,40 @@ function settingIsVisible(setting: EncoderSetting): boolean {
     return !condition || editedOutput.value.video_options[condition.key] === condition.value
 }
 
+/**
+ * Older stored profiles have no `tune` or `rtc`; the encoder then runs
+ * without them. They stay missing, so opening the page is no change, and
+ * are shown as off rather than as the default for new outputs.
+ */
+const LEGACY_OFF: Record<string, string> = { tune: 'none', rtc: '0' }
+
+/** Whether the output is stored with the codec it has now. */
+const storedCodec = computed(() =>
+    [configStore.playoutSaved.output, ...(configStore.playoutSaved.outputs ?? [])].some(
+        (item) =>
+            item &&
+            item.id > 0 &&
+            item.id === editedOutput.value.id &&
+            item.video_codec === editedOutput.value.video_codec,
+    ),
+)
+
+function videoOptionValue(setting: EncoderSetting) {
+    return editedOutput.value.video_options?.[setting.key] ?? LEGACY_OFF[setting.key] ?? setting.default
+}
+
 function normalizeVideoOptions() {
+    const current = editedOutput.value.video_options ?? {}
     const options: Record<string, string> = {}
+
     for (const setting of videoSettings.value) {
-        options[setting.key] = editedOutput.value.video_options?.[setting.key] ?? setting.default
+        const value = current[setting.key]
+
+        if (value !== undefined) options[setting.key] = value
+        else if (!(storedCodec.value && setting.key in LEGACY_OFF)) options[setting.key] = setting.default
     }
-    editedOutput.value.video_options = options
+
+    if (!isEqual(options, current)) editedOutput.value.video_options = options
 }
 
 function setVideoOption(key: string, value: string | number) {
@@ -364,16 +393,18 @@ function updateHlsVariant(index: number, field: keyof HlsVariantRow, value: stri
                     placeholder="decklink"
                 />
             </fieldset>
-            <fieldset class="fieldset">
-                <legend class="fieldset-legend">
+            <label class="fieldset">
+                <span class="fieldset-legend">
                     {{ editedOutput.stream_type === 'custom' ? t('config.streamTarget') : t('config.streamUrl') }}
-                </legend>
+                </span>
+                <!-- An enabled stream output cannot be saved without a target. -->
                 <input
-                    v-model="editedOutput.stream_url"
+                    v-model.trim="editedOutput.stream_url"
                     :type="editedOutput.stream_type === 'custom' ? 'text' : 'url'"
                     class="input input-sm w-full"
+                    :required="editedOutput.enabled"
                 />
-            </fieldset>
+            </label>
         </div>
         <fieldset v-if="editedOutput.mode === 'desktop'" class="fieldset mt-2 rounded-box w-full">
             <label class="fieldset-label text-base-content">
@@ -404,7 +435,7 @@ function updateHlsVariant(index: number, field: keyof HlsVariantRow, value: stri
                 </select>
             </label>
             <label v-if="sourceVariants.length" class="fieldset">
-                <span class="fieldset-legend">{{ t('config.hlsVariants') }}</span>
+                <span class="fieldset-legend">{{ t('config.sourceVariant') }}</span>
                 <select v-model="editedOutput.encoding_variant" class="select select-sm w-full">
                     <option v-for="name in sourceVariants" :key="name" :value="name">{{ name }}</option>
                 </select>
@@ -468,7 +499,7 @@ function updateHlsVariant(index: number, field: keyof HlsVariantRow, value: stri
                         <span class="fieldset-legend">{{ encoderSettingLabel(setting) }}</span>
                         <select
                             v-if="setting.kind === 'select'"
-                            :value="editedOutput.video_options[setting.key]"
+                            :value="videoOptionValue(setting)"
                             class="select select-sm w-full"
                             @change="setVideoOption(setting.key, eventValue($event))"
                         >
@@ -483,7 +514,7 @@ function updateHlsVariant(index: number, field: keyof HlsVariantRow, value: stri
                         </select>
                         <input
                             v-else
-                            :value="editedOutput.video_options[setting.key]"
+                            :value="videoOptionValue(setting)"
                             type="number"
                             :min="setting.minimum ?? undefined"
                             :max="setting.maximum ?? undefined"
@@ -503,6 +534,103 @@ function updateHlsVariant(index: number, field: keyof HlsVariantRow, value: stri
                     />
                 </label>
             </div>
+        </fieldset>
+
+        <!-- What every HLS output has to set comes before the advanced options. -->
+        <fieldset v-if="output === 'hls'" class="fieldset">
+            <legend class="fieldset-legend">{{ t('config.hlsSettings') }}</legend>
+            <label class="fieldset">
+                <span class="fieldset-legend">{{ t('config.hlsPackager') }}</span>
+                <select v-model="hlsPackager" class="select select-sm w-full">
+                    <option value="ffmpeg">FFmpeg</option>
+                    <option value="native">{{ t('config.hlsPackagerNative') }}</option>
+                </select>
+                <span v-if="hlsPackager === 'native'" class="fieldset-label">{{ t('config.hlsPackagerHelp') }}</span>
+            </label>
+            <label v-if="hlsPackager === 'native'" class="fieldset">
+                <span class="fieldset-legend">{{ t('config.hlsSegmentType') }}</span>
+                <select v-model="hlsSegmentType" class="select select-sm w-full">
+                    <option value="">{{ t('config.hlsSegmentTypeAuto') }}</option>
+                    <option value="mpegts">MPEG-TS (H.264)</option>
+                    <option value="fmp4">fMP4 (H.264, HEVC, AV1)</option>
+                </select>
+            </label>
+            <div class="grid gap-3 sm:grid-cols-3">
+                <label class="fieldset">
+                    <span class="fieldset-legend">{{ t('config.hlsPlaylistName') }}</span>
+                    <input v-model.trim="editedOutput.hls_playlist_name" type="text" class="input input-sm w-full" />
+                </label>
+                <label class="fieldset">
+                    <span class="fieldset-legend">{{ t('config.hlsSegmentDuration') }}</span>
+                    <input
+                        v-model.number="editedOutput.hls_segment_duration"
+                        type="number"
+                        min="1"
+                        class="input input-sm w-full"
+                    />
+                </label>
+                <label class="fieldset">
+                    <span class="fieldset-legend">{{ t('config.hlsListSize') }}</span>
+                    <input
+                        v-model.number="editedOutput.hls_list_size"
+                        type="number"
+                        min="0"
+                        class="input input-sm w-full"
+                    />
+                </label>
+            </div>
+            <p class="fieldset-label items-baseline">{{ t('config.outputParam') }}</p>
+        </fieldset>
+
+        <fieldset v-if="output === 'hls' && !usesEncodingSource" class="fieldset">
+            <legend class="fieldset-legend">{{ t('config.hlsVariants') }}</legend>
+            <p class="fieldset-label items-baseline mb-2">{{ t('config.hlsVariantsHelp') }}</p>
+
+            <div v-for="(variant, index) in hlsVariants" :key="index" class="flex flex-wrap items-center gap-2 mb-2">
+                <input
+                    :value="variant.name"
+                    @input="updateHlsVariant(index, 'name', ($event.target as HTMLInputElement).value)"
+                    type="text"
+                    :placeholder="t('config.variantName')"
+                    class="input input-sm w-24"
+                />
+                <input
+                    :value="variant.width"
+                    @input="updateHlsVariant(index, 'width', ($event.target as HTMLInputElement).value)"
+                    type="number"
+                    :placeholder="t('config.width')"
+                    class="input input-sm w-20"
+                />
+                <span>x</span>
+                <input
+                    :value="variant.height"
+                    @input="updateHlsVariant(index, 'height', ($event.target as HTMLInputElement).value)"
+                    type="number"
+                    :placeholder="t('config.height')"
+                    class="input input-sm w-20"
+                />
+                <input
+                    :value="variant.videoBitrate"
+                    @input="updateHlsVariant(index, 'videoBitrate', ($event.target as HTMLInputElement).value)"
+                    type="text"
+                    :placeholder="t('config.variantVideoBitrate')"
+                    class="input input-sm w-32"
+                />
+                <input
+                    :value="variant.audioBitrate"
+                    @input="updateHlsVariant(index, 'audioBitrate', ($event.target as HTMLInputElement).value)"
+                    type="text"
+                    :placeholder="t('config.variantAudioBitrate')"
+                    class="input input-sm w-32"
+                />
+                <button type="button" class="btn btn-sm btn-error btn-outline" @click="removeHlsVariant(index)">
+                    {{ t('config.remove') }}
+                </button>
+            </div>
+
+            <button type="button" class="btn btn-sm btn-outline mt-1" @click="addHlsVariant">
+                {{ t('config.addHlsVariant') }}
+            </button>
         </fieldset>
 
         <div v-if="output !== 'desktop'" class="collapse collapse-plus bg-base-100/40 border-2 border-base-100 my-4">
@@ -573,7 +701,8 @@ function updateHlsVariant(index: number, field: keyof HlsVariantRow, value: stri
                     </div>
                 </fieldset>
 
-                <fieldset v-if="output === 'hls' || output === 'stream' || output === 'moq'" class="fieldset">
+                <!-- MoQ sends packets without a muxer. -->
+                <fieldset v-if="output === 'hls' || output === 'stream'" class="fieldset">
                     <legend class="fieldset-legend">{{ t('config.muxerOptions') }}</legend>
                     <p class="fieldset-label items-baseline mb-2">{{ t('config.muxerOptionsHelp') }}</p>
                     <div
@@ -627,7 +756,8 @@ function updateHlsVariant(index: number, field: keyof HlsVariantRow, value: stri
                     </div>
                 </fieldset>
 
-                <fieldset v-if="output === 'hls' || output === 'stream' || output === 'moq'" class="fieldset">
+                <!-- The native HLS packager writes no custom container metadata yet. -->
+                <fieldset v-if="output === 'stream' || (output === 'hls' && hlsPackager !== 'native')" class="fieldset">
                     <legend class="fieldset-legend">{{ t('config.outputMetadata') }}</legend>
                     <p class="fieldset-label items-baseline mb-2">{{ t('config.outputMetadataHelp') }}</p>
                     <div
@@ -734,101 +864,5 @@ function updateHlsVariant(index: number, field: keyof HlsVariantRow, value: stri
                 </fieldset>
             </div>
         </div>
-
-        <fieldset v-if="output === 'hls'" class="fieldset">
-            <legend class="fieldset-legend">{{ t('config.hlsSettings') }}</legend>
-            <label class="fieldset">
-                <span class="fieldset-legend">{{ t('config.hlsPackager') }}</span>
-                <select v-model="hlsPackager" class="select select-sm w-full">
-                    <option value="ffmpeg">FFmpeg</option>
-                    <option value="native">{{ t('config.hlsPackagerNative') }}</option>
-                </select>
-                <span v-if="hlsPackager === 'native'" class="fieldset-label">{{ t('config.hlsPackagerHelp') }}</span>
-            </label>
-            <label v-if="hlsPackager === 'native'" class="fieldset">
-                <span class="fieldset-legend">{{ t('config.hlsSegmentType') }}</span>
-                <select v-model="hlsSegmentType" class="select select-sm w-full">
-                    <option value="">{{ t('config.hlsSegmentTypeAuto') }}</option>
-                    <option value="mpegts">MPEG-TS (H.264)</option>
-                    <option value="fmp4">fMP4 (H.264, HEVC, AV1)</option>
-                </select>
-            </label>
-            <div class="grid gap-3 sm:grid-cols-3">
-                <label class="fieldset">
-                    <span class="fieldset-legend">{{ t('config.hlsPlaylistName') }}</span>
-                    <input v-model.trim="editedOutput.hls_playlist_name" type="text" class="input input-sm w-full" />
-                </label>
-                <label class="fieldset">
-                    <span class="fieldset-legend">{{ t('config.hlsSegmentDuration') }}</span>
-                    <input
-                        v-model.number="editedOutput.hls_segment_duration"
-                        type="number"
-                        min="1"
-                        class="input input-sm w-full"
-                    />
-                </label>
-                <label class="fieldset">
-                    <span class="fieldset-legend">{{ t('config.hlsListSize') }}</span>
-                    <input
-                        v-model.number="editedOutput.hls_list_size"
-                        type="number"
-                        min="0"
-                        class="input input-sm w-full"
-                    />
-                </label>
-            </div>
-            <p class="fieldset-label items-baseline">{{ t('config.outputParam') }}</p>
-        </fieldset>
-
-        <fieldset v-if="output === 'hls' && !usesEncodingSource" class="fieldset">
-            <legend class="fieldset-legend">{{ t('config.hlsVariants') }}</legend>
-            <p class="fieldset-label items-baseline mb-2">{{ t('config.hlsVariantsHelp') }}</p>
-
-            <div v-for="(variant, index) in hlsVariants" :key="index" class="flex flex-wrap items-center gap-2 mb-2">
-                <input
-                    :value="variant.name"
-                    @input="updateHlsVariant(index, 'name', ($event.target as HTMLInputElement).value)"
-                    type="text"
-                    placeholder="name"
-                    class="input input-sm w-24"
-                />
-                <input
-                    :value="variant.width"
-                    @input="updateHlsVariant(index, 'width', ($event.target as HTMLInputElement).value)"
-                    type="number"
-                    placeholder="width"
-                    class="input input-sm w-20"
-                />
-                <span>x</span>
-                <input
-                    :value="variant.height"
-                    @input="updateHlsVariant(index, 'height', ($event.target as HTMLInputElement).value)"
-                    type="number"
-                    placeholder="height"
-                    class="input input-sm w-20"
-                />
-                <input
-                    :value="variant.videoBitrate"
-                    @input="updateHlsVariant(index, 'videoBitrate', ($event.target as HTMLInputElement).value)"
-                    type="text"
-                    placeholder="video bitrate, e.g. 5000k"
-                    class="input input-sm w-32"
-                />
-                <input
-                    :value="variant.audioBitrate"
-                    @input="updateHlsVariant(index, 'audioBitrate', ($event.target as HTMLInputElement).value)"
-                    type="text"
-                    placeholder="audio bitrate, e.g. 128k"
-                    class="input input-sm w-32"
-                />
-                <button type="button" class="btn btn-sm btn-error btn-outline" @click="removeHlsVariant(index)">
-                    {{ t('config.remove') }}
-                </button>
-            </div>
-
-            <button type="button" class="btn btn-sm btn-outline mt-1" @click="addHlsVariant">
-                {{ t('config.addHlsVariant') }}
-            </button>
-        </fieldset>
     </div>
 </template>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, watch } from 'vue'
+import { computed, ref, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { storeToRefs } from 'pinia'
 import { isEqual } from 'es-toolkit/predicate'
@@ -8,8 +8,10 @@ import { cloneDeep } from 'es-toolkit/object'
 import GenericModal from '@/components/utils/GenericModal.vue'
 import SvgIcon from '@/components/utils/SvgIcon.vue'
 import TimezoneSelect from '@/components/channel/TimezoneSelect.vue'
+import FieldNote from '@/components/config/FieldNote.vue'
 
 import { authFetch } from '@/composables/authFetch'
+import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { useAuth } from '@/stores/auth'
 import { useIndex } from '@/stores/index'
 import { useConfig } from '@/stores/config'
@@ -26,6 +28,18 @@ const saved = ref(true)
 
 const channel = ref({} as Channel)
 const channelOrig = ref({} as Channel)
+
+/** The player shows the MoQ preview instead of this address while a MoQ output is on. */
+const moqPreview = computed(() =>
+    [configStore.playoutSaved.output, ...(configStore.playoutSaved.outputs ?? [])].some(
+        (output) => output?.enabled && output.mode === 'moq',
+    ),
+)
+
+useUnsavedGuard(
+    () => !saved.value,
+    () => t('config.leaveUnsaved'),
+)
 
 onMounted(() => {
     channel.value = cloneDeep(configStore.channels[i.value] ?? ({} as Channel))
@@ -132,6 +146,7 @@ function resetChannel() {
                     @input="isChanged"
                     :disabled="authStore.role === 'user'"
                 />
+                <FieldNote v-if="moqPreview">{{ t('config.previewUrlMoq') }}</FieldNote>
             </fieldset>
 
             <fieldset class="fieldset">
@@ -144,6 +159,7 @@ function resetChannel() {
                     @input="isChanged"
                     :disabled="authStore.role === 'user'"
                 />
+                <FieldNote>{{ t('config.extraExtensionsHelp') }}</FieldNote>
             </fieldset>
 
             <template v-if="authStore.role === 'global_admin'">
@@ -162,6 +178,7 @@ function resetChannel() {
                         class="input w-full focus:border-base-content/30 focus:outline-base-content/30"
                         @input="isChanged"
                     />
+                    <FieldNote>{{ t('config.publicPathHelp') }}</FieldNote>
                 </fieldset>
 
                 <fieldset class="fieldset">
@@ -173,6 +190,11 @@ function resetChannel() {
                         class="input w-full focus:border-base-content/30 focus:outline-base-content/30"
                         @input="isChanged"
                     />
+                    <!-- The path decides how a playlist channel plays. -->
+                    <FieldNote v-if="configStore.playout.processing?.mode === 'folder'">
+                        {{ t('config.playlistsPathFolder') }}
+                    </FieldNote>
+                    <FieldNote v-else>{{ t('config.playlistsPathHelp') }}</FieldNote>
                 </fieldset>
 
                 <fieldset class="fieldset">

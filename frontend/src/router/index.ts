@@ -99,11 +99,8 @@ const channelRoutes: RouteRecordRaw[] = [
                 name: 'configure-general',
                 component: () => import('@/components/config/ConfigGeneral.vue'),
             },
-            {
-                path: 'ingest',
-                name: 'configure-ingest',
-                component: () => import('@/components/config/ConfigIngest.vue'),
-            },
+            // Live inputs moved to the media view; their log level is on the playout page.
+            { path: 'ingest', name: 'configure-ingest', redirect: { name: 'configure-general' } },
             {
                 path: 'audio',
                 name: 'configure-audio',

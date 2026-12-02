@@ -22,7 +22,6 @@ const groups = computed<SectionGroup[]>(() => [
         items: [
             { name: 'configure-channel', label: t('config.channel'), icon: 'bi-broadcast-pin' },
             { name: 'configure-general', label: t('nav.playout'), icon: 'bi-sliders' },
-            { name: 'configure-ingest', label: t('config.ingest'), icon: 'bi-box-arrow-in-right' },
             { name: 'configure-audio', label: t('config.audio'), icon: 'bi-volume-up' },
             { name: 'configure-recording', label: t('config.recording'), icon: 'bi-record-circle' },
             { name: 'configure-outputs', label: t('config.outputs'), icon: 'bi-box-arrow-up-right' },

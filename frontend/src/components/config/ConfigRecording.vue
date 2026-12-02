@@ -5,18 +5,19 @@ import { useI18n } from 'vue-i18n'
 import { useOutputLabels } from '@/composables/useOutputLabels'
 import { outputVariantNames, updateVideoOption, videoChoiceDisabled } from '@/composables/outputEncoding'
 
+import FieldNote from '@/components/config/FieldNote.vue'
+import UnsavedBar from '@/components/config/UnsavedBar.vue'
 import GenericModal from '@/components/utils/GenericModal.vue'
 
 import { authFetch } from '@/composables/authFetch'
+import { usePlayoutForm } from '@/composables/usePlayoutForm'
 import { useAuth } from '@/stores/auth'
 import { useConfig } from '@/stores/config'
-import { useIndex } from '@/stores/index'
 
 const { t } = useI18n()
 const { outputModeLabel, encoderSettingLabel, encoderChoiceLabel } = useOutputLabels()
 const authStore = useAuth()
 const configStore = useConfig()
-const indexStore = useIndex()
 
 const configuredOutputs = computed(() =>
     [configStore.playout.output, ...(configStore.playout.outputs ?? [])].filter((output) => output.id > 0),
@@ -126,32 +127,24 @@ function eventValue(event: Event) {
     return (event.target as HTMLInputElement).value
 }
 
-async function saveRecording() {
-    try {
-        const result = await configStore.setPlayoutConfig(configStore.playout)
+const isGlobalAdmin = computed(() => authStore.role === 'global_admin')
 
-        const id = configStore.channels[configStore.i]?.id
-        const status = await authFetch<string>(`/api/control/${id}/process`, {
-            method: 'POST',
-            headers: { ...configStore.contentType, ...authStore.authHeader },
-            body: JSON.stringify({ command: 'status' }),
-        })
-        if (status === 'active' && result.requires_restart) {
-            configStore.showRestartModal = true
-        }
+const form = usePlayoutForm(['recording'], async (update) => {
+    const id = configStore.channels[configStore.i]?.id
+    const status = await authFetch<string>(`/api/control/${id}/process`, {
+        method: 'POST',
+        headers: { ...configStore.contentType, ...authStore.authHeader },
+        body: JSON.stringify({ command: 'status' }),
+    })
 
-        await configStore.getPlayoutConfig()
-        indexStore.msgAlert('success', t('config.recordingUpdated'), 2)
-    } catch (error) {
-        indexStore.msgAlert('error', error instanceof Error ? error.message : String(error), 3)
-    }
-}
+    if (status === 'active' && update.requires_restart) configStore.showRestartModal = true
+})
 </script>
 
 <template>
     <div class="max-w-300 xs:pe-8">
         <h1 class="page-title">{{ t('config.recording') }}</h1>
-        <form v-if="configStore.playout.recording" class="mt-10 max-w-3xl" @submit.prevent="saveRecording">
+        <form v-if="configStore.playout.recording" class="mt-10 max-w-3xl" @submit.prevent="form.save">
             <fieldset class="fieldset rounded-box border border-base-300 p-4">
                 <label class="fieldset-label text-base-content">
                     <input v-model="configStore.playout.recording.enable" type="checkbox" class="checkbox" />
@@ -159,7 +152,11 @@ async function saveRecording() {
                 </label>
             </fieldset>
 
-            <div class="mt-5 grid gap-4 sm:grid-cols-2">
+            <!-- Nothing below is read while recording is off. -->
+            <p v-if="!configStore.playout.recording.enable" class="mt-3 text-sm text-base-content/70">
+                {{ t('config.recordingOffHelp') }}
+            </p>
+            <div v-else class="mt-5 grid gap-4 sm:grid-cols-2">
                 <label class="fieldset">
                     <span class="fieldset-legend">{{ t('config.recordingSource') }}</span>
                     <select
@@ -193,6 +190,7 @@ async function saveRecording() {
                         <option :value="null" disabled>{{ t('config.recordingSelectOutput') }}</option>
                         <option v-for="output in copyOutputs" :key="output.id" :value="output.id">
                             {{ output.label || outputModeLabel(output.mode) }} #{{ output.id }}
+                            <template v-if="!output.enabled">({{ t('config.outputEncodesForRecording') }})</template>
                         </option>
                     </select>
                 </label>
@@ -351,7 +349,9 @@ async function saveRecording() {
                         v-model.trim="configStore.playout.recording.path"
                         type="text"
                         class="input input-sm w-full"
+                        :disabled="!isGlobalAdmin"
                     />
+                    <FieldNote v-if="!isGlobalAdmin">{{ t('config.serverPathsGlobalAdmin') }}</FieldNote>
                 </label>
                 <label class="fieldset">
                     <span class="fieldset-legend">{{ t('config.recordingSegmentDuration') }}</span>
@@ -385,7 +385,14 @@ async function saveRecording() {
                     />
                 </label>
             </div>
-            <button class="btn btn-primary mt-6" type="submit">{{ t('config.save') }}</button>
+            <UnsavedBar
+                :dirty="form.dirty.value"
+                :saving="form.saving.value"
+                :error="form.error.value"
+                :restart-hint="t('config.recordingRestartHint')"
+                @save="form.save"
+                @discard="form.discard"
+            />
         </form>
     </div>
 
