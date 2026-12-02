@@ -6,6 +6,8 @@ import { formatLogoSize, parseLogoSize, type LogoSizeMode } from '@/composables/
 const model = defineModel<string>({ required: true })
 const { t } = useI18n()
 const mode = ref<LogoSizeMode>('original')
+/** A hand-written expression is shown as is and edited only on request. */
+const editingExpression = ref(false)
 const size = computed(() => ({ ...parseLogoSize(model.value), mode: mode.value }))
 
 watch(
@@ -62,11 +64,18 @@ function changeDimension(axis: 'width' | 'height', event: Event) {
             {{ t('graphicsPage.logoSizeHelp') }}
             {{ size.mode === 'percent' ? t('graphicsPage.logoPercentHelp') : '' }}
         </p>
-        <details :open="size.mode === 'custom'">
+        <div v-if="size.mode === 'custom' && !editingExpression" class="flex flex-wrap items-center gap-2">
+            <code class="badge badge-ghost font-mono">{{ model }}</code>
+            <button type="button" class="btn btn-xs btn-outline" @click="editingExpression = true">
+                <i class="bi-pencil" aria-hidden="true" />
+                {{ t('graphicsPage.editExpression') }}
+            </button>
+        </div>
+        <details v-else :open="editingExpression">
             <summary class="cursor-pointer text-xs">{{ t('graphicsPage.logoCustomSize') }}</summary>
             <label class="fieldset">
                 <span>{{ t('graphicsPage.logoScale') }}</span>
-                <input v-model="model" class="input input-sm w-full" />
+                <input v-model="model" class="input input-sm w-full font-mono" />
                 <span class="text-xs">{{ t('config.processingLogoScale') }}</span>
             </label>
         </details>

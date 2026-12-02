@@ -7,6 +7,7 @@ import { newGraphicEvent, validateGraphicEvents, type GraphicEvent } from '@/com
 import { useConfig } from '@/stores/config'
 import PlaylistGraphicsEditor from './PlaylistGraphicsEditor.vue'
 import GraphicLayerCard from './GraphicLayerCard.vue'
+import GenericModal from '@/components/utils/GenericModal.vue'
 import { useManualGraphicsControl } from '@/composables/manualGraphics'
 
 const { t } = useI18n()
@@ -19,6 +20,12 @@ const name = ref('')
 const { status, busy, error, refresh, command, reset } = useManualGraphicsControl(() => channel.value, authFetch)
 const displayedLayers = computed(() => [...(status.value?.layers ?? [])].sort((a, b) => b.layer - a.layer))
 let generation = 0
+const confirmClearAll = ref(false)
+
+async function clearAll(confirmed: boolean) {
+    confirmClearAll.value = false
+    if (confirmed) await command({ action: 'clear_all' })
+}
 
 function addLayer() {
     const next = Math.max(0, ...(status.value?.layers.map((layer) => layer.layer) ?? [])) + 1
@@ -66,17 +73,32 @@ onBeforeUnmount(() => {
         <p v-if="error" role="alert" class="text-error my-2">{{ error }}</p>
         <p v-if="status && !status.running" class="text-warning mb-3">{{ t('graphicsPage.stopped') }}</p>
         <div class="flex flex-wrap gap-2 mb-4">
-            <button class="btn btn-sm" :disabled="busy || !status || status.layers.length >= 8" @click="addLayer">
+            <button
+                class="btn btn-sm"
+                :disabled="busy || !status || status.layers.length >= 8"
+                :title="status && status.layers.length >= 8 ? t('graphicsPage.layerLimit') : undefined"
+                @click="addLayer"
+            >
+                <i class="bi-plus-lg" aria-hidden="true" />
                 {{ t('graphicsPage.addLayer') }}
             </button>
             <button
-                class="btn btn-sm btn-outline btn-error"
+                class="btn btn-sm btn-ghost text-error ms-auto"
                 :disabled="busy || !status?.layers.length"
-                @click="command({ action: 'clear_all' })"
+                @click="confirmClearAll = true"
             >
+                <i class="bi-trash" aria-hidden="true" />
                 {{ t('graphicsPage.clearAll') }}
             </button>
         </div>
+        <GenericModal
+            :show="confirmClearAll"
+            :title="t('graphicsPage.clearAll')"
+            :text="t('graphicsPage.clearAllQuestion', { count: status?.layers.length ?? 0 })"
+            :confirm-label="t('graphicsPage.clearAll')"
+            variant="danger"
+            :modal-action="clearAll"
+        />
         <details
             v-if="adding || status?.layers.length === 0"
             class="collapse collapse-arrow bg-base-200 border border-base-content/30 mb-4"
@@ -98,6 +120,7 @@ onBeforeUnmount(() => {
                         :duration="31536000"
                         manual
                         embedded
+                        fixed-layer
                     />
                     <div class="flex flex-wrap gap-2 mt-3">
                         <button class="btn btn-sm btn-primary" :disabled="!valid || !status" @click="save('save')">

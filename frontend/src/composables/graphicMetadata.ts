@@ -8,12 +8,18 @@ export interface GraphicMetadata {
 }
 
 /** Inspect only the selected source; discard outdated results after edits/channel changes. */
-export function useGraphicMetadata(channel: () => number | undefined, source: () => string | undefined) {
+/**
+ * Reads the size and length of a graphic source. `missing` says that the
+ * server could not read it, for example because the file does not exist.
+ */
+export function useGraphicSource(channel: () => number | undefined, source: () => string | undefined) {
     const info = shallowRef<GraphicMetadata>()
+    const missing = shallowRef(false)
     watch(
         [channel, source],
         ([id, path], _, onCleanup) => {
             info.value = undefined
+            missing.value = false
             if (!id || !path?.trim()) return
             const controller = new AbortController()
             const timer = setTimeout(async () => {
@@ -27,6 +33,7 @@ export function useGraphicMetadata(channel: () => number | undefined, source: ()
                     if (!controller.signal.aborted) info.value = result
                 } catch {
                     // Optional metadata must not prevent editing an unavailable source.
+                    if (!controller.signal.aborted) missing.value = true
                 }
             }, 250)
             onCleanup(() => {
@@ -36,5 +43,9 @@ export function useGraphicMetadata(channel: () => number | undefined, source: ()
         },
         { immediate: true },
     )
-    return info
+    return { info, missing }
+}
+
+export function useGraphicMetadata(channel: () => number | undefined, source: () => string | undefined) {
+    return useGraphicSource(channel, source).info
 }

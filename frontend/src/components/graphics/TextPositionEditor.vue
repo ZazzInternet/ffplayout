@@ -191,7 +191,7 @@ function key(event: KeyboardEvent) {
                     :hard-max="null"
                     :step="2"
                     unit="px"
-                    :disabled="placement[0].align === 'center'"
+                    :disabled="placement[0].align === 'center' || scrolling"
                     @update:model-value="offset(0, $event)"
                 />
                 <SliderField
