@@ -383,7 +383,7 @@ impl Drop for ScheduledProgram {
 
 /// Index of the clip that plays `elapsed` seconds after the start of a
 /// playlist, and how far into that clip. `None`: the playlist is through.
-fn position_at(program: &[Media], elapsed: f64, looped: bool) -> Option<(usize, f64)> {
+pub(crate) fn position_at(program: &[Media], elapsed: f64, looped: bool) -> Option<(usize, f64)> {
     let length = program_length(program);
 
     if length <= 0.0 {

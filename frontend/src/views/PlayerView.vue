@@ -3,7 +3,6 @@
 import { Splitpanes, Pane } from 'splitpanes'
 
 import { computed, ref, onBeforeUnmount, onMounted, watch } from 'vue'
-import { onBeforeRouteLeave } from 'vue-router'
 import { cloneDeep } from 'es-toolkit/object'
 import { useI18n } from 'vue-i18n'
 import { useWindowSize } from '@vueuse/core'
@@ -18,6 +17,8 @@ import FileBrowserModal from '@/components/utils/FileBrowserModal.vue'
 import PlaylistGenerator from '@/components/player/PlaylistGenerator.vue'
 import VideoPlayer from '@/components/utils/VideoPlayer.vue'
 import TimePicker from '@/components/utils/TimePicker.vue'
+import PlaylistDialogs from '@/components/schedule/PlaylistDialogs.vue'
+import PlaylistHeader from '@/components/schedule/PlaylistHeader.vue'
 import PlaylistLibrary from '@/components/schedule/PlaylistLibrary.vue'
 import ScheduleCalendar from '@/components/schedule/ScheduleCalendar.vue'
 import ScheduleEntryModal from '@/components/schedule/ScheduleEntryModal.vue'
@@ -25,17 +26,32 @@ import ScheduleEntryModal from '@/components/schedule/ScheduleEntryModal.vue'
 import { authFetch } from '@/composables/authFetch'
 import { channelWallClock } from '@/composables/channelTime'
 import { splitPoints } from '@/composables/clipSplit'
+import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { browseChannelPaths } from '@/composables/fileBrowser'
 import { stringFormatter, playlistOperations } from '@/composables/helper'
 import { createFilePreviewUrl, storagePreviewPath } from '@/composables/fileAccess'
 import { randomId } from '@/composables/randomId'
-import { ingestDuration, ingestLabel, ingestPlaylistItem, ingestState, isIngestSource } from '@/composables/ingest'
-import { WALL_CLOCK, endOfDay, formatLength, wall } from '@/composables/scheduleCalendar'
-import { DEFAULT_WEB_DURATION, isWebSource, webPlaylistItem } from '@/composables/webPages'
+import {
+    ingestDuration,
+    ingestId,
+    ingestLabel,
+    ingestPlaylistItem,
+    ingestSource,
+    ingestState,
+    isIngestSource,
+} from '@/composables/ingest'
+import { WALL_CLOCK, endOfDay, wall } from '@/composables/scheduleCalendar'
+import { CLIP_FIELDS, clipKind } from '@/composables/clipKind'
+import {
+    DEFAULT_WEB_DURATION,
+    isWebSource,
+    webPageId as webPageOf,
+    webPlaylistItem,
+    webSource,
+} from '@/composables/webPages'
 import { useIngest } from '@/stores/ingest'
 import { useLibrary, type ScheduleEntryDraft } from '@/stores/library'
 import { useWebPages } from '@/stores/webPages'
-import { useAuth } from '@/stores/auth'
 import { useIndex } from '@/stores/index'
 import { useConfig } from '@/stores/config'
 import { useMedia } from '@/stores/media'
@@ -43,10 +59,9 @@ import { usePlaylist } from '@/stores/playlist'
 
 const { t } = useI18n()
 const { width } = useWindowSize({ initialWidth: 800 })
-const { mediaType } = stringFormatter()
+const { mediaType, secToHMS } = stringFormatter()
 const { processPlaylist, genUID } = playlistOperations()
 
-const authStore = useAuth()
 const configStore = useConfig()
 const indexStore = useIndex()
 const mediaStore = useMedia()
@@ -143,6 +158,7 @@ function schedulePlaylist(id: number, now: boolean) {
         weekdays: [],
         repeat_until: null,
         hard_cut: true,
+        start_now: now,
     }
 }
 
@@ -273,15 +289,10 @@ onBeforeUnmount(cancelSourceInspection)
 
 // Editing happens in the browser until the playlist is saved. Ask before a
 // navigation, a reload or a closed tab discards it.
-function warnBeforeUnload(event: BeforeUnloadEvent) {
-    if (playlistStore.hasUnsavedChanges) {
-        event.preventDefault()
-    }
-}
-
-onMounted(() => window.addEventListener('beforeunload', warnBeforeUnload))
-onBeforeUnmount(() => window.removeEventListener('beforeunload', warnBeforeUnload))
-onBeforeRouteLeave(() => !playlistStore.hasUnsavedChanges || window.confirm(t('player.leaveUnsaved')))
+useUnsavedGuard(
+    () => playlistStore.hasUnsavedChanges,
+    () => t('player.leaveUnsaved'),
+)
 
 watch(
     () => [configStore.channels[configStore.i]?.id, showSourceModal.value],
@@ -439,6 +450,73 @@ watch(
     },
 )
 
+// The clip dialog offers what the kind of its source makes use of on air.
+const kind = computed(() => clipKind(newSource.value.source))
+const fields = computed(() => CLIP_FIELDS[kind.value])
+const KIND_ICONS = { file: 'bi-film', web: 'bi-globe2', ingest: 'bi-broadcast', live: 'bi-reception-4' }
+
+/** Time on air of a source without a timeline: its out point, from zero. */
+const airtime = computed({
+    get: () => Math.max(0, newSource.value.out - newSource.value.in),
+    set: (seconds: number) => {
+        newSource.value.in = 0
+        newSource.value.out = seconds
+        newSource.value.duration = seconds
+    },
+})
+const clipWebPage = computed({
+    get: () => webPageOf(newSource.value.source) ?? 0,
+    set: (id: number) => (newSource.value.source = webSource(id)),
+})
+const clipIngest = computed({
+    get: () => ingestId(newSource.value.source) ?? 0,
+    set: (id: number) => (newSource.value.source = ingestSource(id)),
+})
+
+/** The source the dialog was opened with, to notice a typed new file. */
+const sourceAtOpen = ref('')
+
+/** A local file typed by hand is measured like one picked in the browser. */
+function remeasure() {
+    const source = newSource.value.source.trim()
+
+    if (kind.value === 'file' && source && source !== sourceAtOpen.value && !source.includes('://')) {
+        selectSourcePath(source)
+    }
+
+    sourceAtOpen.value = source
+}
+
+function openNewClip() {
+    sourceAtOpen.value = ''
+    showSourceModal.value = true
+}
+
+/** Keeps only what the kind of the clip uses, so nothing without effect is stored. */
+function keepUsedFields(item: PlaylistItem) {
+    const used = CLIP_FIELDS[clipKind(item.source)]
+
+    if (!used.inPoint) {
+        const seconds = Math.max(0, item.out - item.in)
+
+        item.in = 0
+        item.out = seconds
+        item.duration = seconds
+    }
+
+    if (!used.audio) item.audio = ''
+    if (!used.graphics) delete item.graphics
+}
+
+function deleteEditedClip() {
+    if (editId.value >= 0) {
+        playlistStore.playlist.splice(editId.value, 1)
+        processPlaylist(playlistStore.playlist, false)
+    }
+
+    processSource(false)
+}
+
 function processSource(process: boolean) {
     if (process && inspectingSource.value) return
     if (process && (!graphicsValid.value || (splitCount.value > 0 && hasGraphics.value))) {
@@ -453,6 +531,10 @@ function processSource(process: boolean) {
     showSourceModal.value = false
 
     if (process) {
+        keepUsedFields(newSource.value)
+
+        if (!fields.value.split) splitCount.value = 0
+
         if (splitCount.value > 0) {
             splitSource(editId.value)
         } else if (editId.value === -1) {
@@ -488,8 +570,14 @@ function editPlaylistItem(i: number) {
     editId.value = i
     // Keep optional/future fields and isolate dialog edits until confirmation.
     newSource.value = cloneDeep(item)
+    sourceAtOpen.value = item.source
     graphicsValid.value = true
     showSourceModal.value = true
+
+    // A web page entry offers the other pages to switch to.
+    if (isWebSource(item.source) && webPageStore.channel !== channelId.value) {
+        webPageStore.load(channelId.value).catch(() => undefined)
+    }
 }
 
 function onFileChange(evt: any) {
@@ -520,7 +608,7 @@ async function importPlaylist(imp: boolean) {
 
             playlistStore.playlist.push(...program)
             processPlaylist(playlistStore.playlist, false)
-            indexStore.msgAlert('success', t('player.importDone', { count: program.length }), 2)
+            indexStore.msgAlert('success', t('player.importDone', { count: program.length }, program.length), 2)
         } catch (error) {
             indexStore.msgAlert('error', error instanceof Error ? error.message : String(error), 4)
         }
@@ -536,7 +624,7 @@ const addOptions = [
         icon: 'bi-file-earmark-play',
         label: 'player.addFile',
         help: 'player.addFileHelp',
-        open: () => (showSourceModal.value = true),
+        open: openNewClip,
     },
     { icon: 'bi-globe2', label: 'player.addWeb', help: 'player.addWebHelp', open: openWebModal },
     { icon: 'bi-broadcast', label: 'player.addIngest', help: 'player.addIngestHelp', open: openIngestModal },
@@ -567,6 +655,8 @@ async function saveCurrent() {
 }
 
 async function discardChanges() {
+    if (!window.confirm(t('player.discardQuestion'))) return
+
     const id = playlistStore.listId
 
     playlistStore.close()
@@ -661,38 +751,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', saveShortcut))
                     </div>
 
                     <div v-else class="flex min-h-65 min-w-0 flex-col gap-1 h-[26rem] lg:h-auto">
-                        <div
-                            class="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-sm border border-base-content/30 bg-base-100 px-3 py-1.5 text-sm shadow"
-                        >
-                            <span
-                                class="size-3 shrink-0 rounded-full"
-                                :style="{ backgroundColor: editedPlaylist.color }"
-                                aria-hidden="true"
-                            />
-                            <span class="truncate font-bold">{{ editedPlaylist.name }}</span>
-                            <span v-if="editedPlaylist.is_default" class="badge badge-warning badge-sm gap-1">
-                                <i class="bi-star-fill" aria-hidden="true" />
-                                {{ t('library.isDefault') }}
-                            </span>
-                            <span v-if="playlistStore.isOnAir" class="badge badge-error badge-sm font-bold text-white">
-                                {{ t('schedule.onAir') }}
-                            </span>
-                            <span class="text-xs text-base-content/70">
-                                <i :class="editedPlaylist.looped ? 'bi-repeat' : 'bi-1-circle'" aria-hidden="true" />
-                                {{ t(editedPlaylist.looped ? 'library.looped' : 'library.once') }} ·
-                                {{ t('library.clips', { count: playlistStore.playlist.length }) }} ·
-                                {{ formatLength(editedLength) }}
-                            </span>
-                            <span class="flex-1" />
-                            <button class="btn btn-xs" @click="schedulePlaylist(editedPlaylist.id, true)">
-                                <i class="bi-lightning-charge-fill" aria-hidden="true" />
-                                {{ t('library.playNow') }}
-                            </button>
-                            <button class="btn btn-xs" @click="schedulePlaylist(editedPlaylist.id, false)">
-                                <i class="bi-calendar-plus" aria-hidden="true" />
-                                {{ t('library.schedule') }}
-                            </button>
-                        </div>
+                        <PlaylistHeader
+                            :playlist="editedPlaylist"
+                            :count="playlistStore.playlist.length"
+                            :length="editedLength"
+                            @select="selectPlaylist"
+                            @schedule="schedulePlaylist"
+                        />
                         <Splitpanes class="min-h-0 flex-1 border border-base-content/30 rounded-sm shadow">
                             <Pane
                                 v-if="width > 739"
@@ -800,6 +865,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', saveShortcut))
         </template>
 
         <ScheduleEntryModal :entry="entryDraft" @close="entryDraft = null" />
+        <PlaylistDialogs @select="selectPlaylist" />
 
         <GenericModal
             :show="showPreviewModal"
@@ -815,7 +881,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', saveShortcut))
 
         <GenericModal
             :show="showSourceModal"
-            :title="t('player.addEdit')"
+            :title="t(editId === -1 ? 'player.addClip' : 'player.editClip')"
+            :confirm-label="t(editId === -1 ? 'player.addClipConfirm' : 'player.saveClip')"
             :modal-action="processSource"
             :confirm-disabled="inspectingSource || !graphicsValid || (splitCount > 0 && hasGraphics)"
         >
@@ -825,30 +892,57 @@ onBeforeUnmount(() => window.removeEventListener('keydown', saveShortcut))
                 </div>
                 <fieldset :disabled="inspectingSource" class="grid gap-5 md:grid-cols-2">
                     <div>
+                        <p class="mb-1 flex items-center gap-2 text-sm text-base-content/70">
+                            <i :class="KIND_ICONS[kind]" aria-hidden="true" />
+                            {{ t(`player.kind_${kind}`) }}
+                        </p>
                         <fieldset class="fieldset">
                             <legend class="fieldset-legend">{{ t('player.title') }}</legend>
-                            <input v-model="newSource.title" type="text" name="source" class="input input-sm w-full" />
+                            <input
+                                v-model="newSource.title"
+                                type="text"
+                                name="title"
+                                class="input input-sm w-full"
+                                :placeholder="t('player.titlePlaceholder')"
+                            />
                         </fieldset>
-                        <fieldset class="fieldset">
-                            <legend class="fieldset-legend">{{ t('player.duration') }}</legend>
-                            <TimePicker v-model="newSource.duration" />
+
+                        <fieldset v-if="kind === 'web'" class="fieldset">
+                            <legend class="fieldset-legend">{{ t('web.page') }}</legend>
+                            <select v-model.number="clipWebPage" class="select select-sm w-full">
+                                <option v-for="page in webPages" :key="page.id" :value="page.id">
+                                    {{ page.name }}
+                                </option>
+                                <option v-if="!webPages.some((page) => page.id === clipWebPage)" :value="clipWebPage">
+                                    {{ t('player.missingPage', { source: newSource.source }) }}
+                                </option>
+                            </select>
                         </fieldset>
-                        <fieldset class="fieldset">
-                            <legend class="fieldset-legend">{{ t('player.in') }}</legend>
-                            <TimePicker v-model="newSource.in" />
+                        <fieldset v-else-if="kind === 'ingest'" class="fieldset">
+                            <legend class="fieldset-legend">{{ t('ingest.one') }}</legend>
+                            <select v-model.number="clipIngest" class="select select-sm w-full">
+                                <option v-for="input in ingestStore.inputs" :key="input.id" :value="input.id">
+                                    {{ ingestLabel(input) }}
+                                </option>
+                                <option
+                                    v-if="!ingestStore.inputs.some((input) => input.id === clipIngest)"
+                                    :value="clipIngest"
+                                >
+                                    {{ t('ingest.missing') }}
+                                </option>
+                            </select>
                         </fieldset>
-                        <fieldset class="fieldset">
-                            <legend class="fieldset-legend">{{ t('player.out') }}</legend>
-                            <TimePicker v-model="newSource.out" />
-                        </fieldset>
-                        <fieldset class="fieldset">
-                            <legend class="fieldset-legend">{{ t('player.file') }}</legend>
+                        <fieldset v-else class="fieldset">
+                            <legend class="fieldset-legend">
+                                {{ t(kind === 'live' ? 'player.liveUrl' : 'player.fileOrUrl') }}
+                            </legend>
                             <div class="join w-full">
                                 <input
                                     v-model="newSource.source"
                                     type="text"
                                     name="source"
                                     class="input input-sm join-item w-full min-w-0"
+                                    @change="remeasure"
                                 />
                                 <button
                                     type="button"
@@ -857,11 +951,38 @@ onBeforeUnmount(() => window.removeEventListener('keydown', saveShortcut))
                                     :aria-label="t('fileBrowser.title')"
                                     @click="sourceBrowserField = 'source'"
                                 >
-                                    <i class="bi-folder2-open" />
+                                    <i class="bi-folder2-open" aria-hidden="true" />
                                 </button>
                             </div>
                         </fieldset>
-                        <fieldset class="fieldset">
+
+                        <template v-if="fields.inPoint">
+                            <div class="grid grid-cols-2 gap-3">
+                                <fieldset class="fieldset">
+                                    <legend class="fieldset-legend">{{ t('player.in') }}</legend>
+                                    <TimePicker v-model="newSource.in" />
+                                </fieldset>
+                                <fieldset class="fieldset">
+                                    <legend class="fieldset-legend">{{ t('player.out') }}</legend>
+                                    <TimePicker v-model="newSource.out" />
+                                </fieldset>
+                            </div>
+                            <p class="text-xs text-base-content/70">
+                                {{
+                                    t('player.fileTimes', {
+                                        duration: secToHMS(newSource.duration),
+                                        airtime: secToHMS(Math.max(0, newSource.out - newSource.in)),
+                                    })
+                                }}
+                            </p>
+                        </template>
+                        <fieldset v-else class="fieldset">
+                            <legend class="fieldset-legend">{{ t('player.airtime') }}</legend>
+                            <TimePicker v-model="airtime" />
+                            <span class="label text-wrap">{{ t(`player.airtimeHelp_${kind}`) }}</span>
+                        </fieldset>
+
+                        <fieldset v-if="fields.audio" class="fieldset">
                             <legend class="fieldset-legend">{{ t('player.audio') }}</legend>
                             <div class="join w-full">
                                 <input
@@ -878,7 +999,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', saveShortcut))
                                     :aria-label="t('fileBrowser.title')"
                                     @click="sourceBrowserField = 'audio'"
                                 >
-                                    <i class="bi-folder2-open" />
+                                    <i class="bi-folder2-open" aria-hidden="true" />
                                 </button>
                             </div>
                         </fieldset>
@@ -887,33 +1008,47 @@ onBeforeUnmount(() => window.removeEventListener('keydown', saveShortcut))
                                 <input v-model="newSource.ad" type="checkbox" class="checkbox" />
                                 {{ t('player.ad') }}
                             </label>
+                            <span class="label text-wrap">{{ t('player.adHelp') }}</span>
                         </fieldset>
 
-                        <hr class="h-px my-2 bg-base-content/20 border-0" />
+                        <template v-if="fields.split">
+                            <hr class="h-px my-2 bg-base-content/20 border-0" />
 
-                        <h4 class="font-bold">{{ t('player.splitVideo') }}</h4>
+                            <h4 class="font-bold">{{ t('player.splitVideo') }}</h4>
 
-                        <fieldset class="fieldset">
-                            <legend class="fieldset-legend">{{ t('player.cuts') }}</legend>
-                            <input
-                                v-model="splitCount"
-                                :disabled="hasGraphics"
-                                type="number"
-                                min="0"
-                                step="1"
-                                class="input input-sm w-full"
-                                @change="splitClip"
-                            />
-                        </fieldset>
+                            <fieldset class="fieldset">
+                                <legend class="fieldset-legend">{{ t('player.cuts') }}</legend>
+                                <input
+                                    v-model="splitCount"
+                                    :disabled="hasGraphics"
+                                    type="number"
+                                    min="0"
+                                    step="1"
+                                    class="input input-sm w-full"
+                                    @change="splitClip"
+                                />
+                                <span class="label text-wrap">{{ t('player.cutsHelp') }}</span>
+                            </fieldset>
 
-                        <p v-if="hasGraphics" class="text-sm text-base-content/70">
-                            {{ t('graphicsEditor.splitHelp') }}
-                        </p>
-                        <div v-for="time in splitTimes" :key="time.id" class="form-control mt-2">
-                            <TimePicker v-model="time.val" />
-                        </div>
+                            <p v-if="hasGraphics" class="text-sm text-base-content/70">
+                                {{ t('graphicsEditor.splitHelp') }}
+                            </p>
+                            <div v-for="time in splitTimes" :key="time.id" class="form-control mt-2">
+                                <TimePicker v-model="time.val" />
+                            </div>
+                        </template>
+
+                        <button
+                            v-if="editId >= 0"
+                            type="button"
+                            class="btn btn-sm btn-ghost mt-4 text-error"
+                            @click="deleteEditedClip"
+                        >
+                            <i class="bi-trash" aria-hidden="true" />
+                            {{ t('player.deleteClip') }}
+                        </button>
                     </div>
-                    <fieldset :disabled="splitCount > 0" class="min-w-0">
+                    <fieldset v-if="fields.graphics" :disabled="splitCount > 0" class="min-w-0">
                         <p v-if="splitCount > 0" class="text-sm text-base-content/70">
                             {{ t('graphicsEditor.splitHelp') }}
                         </p>
@@ -926,6 +1061,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', saveShortcut))
                             @validity="graphicsValid = $event"
                         />
                     </fieldset>
+                    <p v-else class="self-start rounded-md bg-base-200 p-3 text-sm text-base-content/70">
+                        <i class="bi-info-circle" aria-hidden="true" />
+                        {{ t('player.noGraphicsIngest') }}
+                    </p>
                 </fieldset>
             </div>
         </GenericModal>
@@ -993,8 +1132,21 @@ onBeforeUnmount(() => window.removeEventListener('keydown', saveShortcut))
             </div>
         </GenericModal>
 
-        <GenericModal :show="showImportModal" :title="t('player.import')" :modal-action="importPlaylist">
-            <input type="file" class="file-input file-input-sm w-full" multiple @change="onFileChange" />
+        <GenericModal
+            :show="showImportModal"
+            :title="t('player.import')"
+            :confirm-label="t('player.importConfirm')"
+            :modal-action="importPlaylist"
+        >
+            <div class="flex w-full flex-col gap-2 md:w-96">
+                <input
+                    type="file"
+                    class="file-input file-input-sm w-full"
+                    accept=".m3u,.m3u8,.txt,text/plain,audio/x-mpegurl"
+                    @change="onFileChange"
+                />
+                <p class="text-xs text-base-content/70">{{ t('player.importHelp') }}</p>
+            </div>
         </GenericModal>
 
         <PlaylistGenerator v-if="showPlaylistGenerator" :close="closeGenerator" />

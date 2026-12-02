@@ -130,27 +130,23 @@ pub async fn gen_playlist(
     generate_for_date(manager, &date, obj).await.map(Json)
 }
 
-/// Generates the playlist of `date` from folders or from a template and
-/// stores it as the file of that day.
+/// A detached copy of the channel set up for the generator: the folders or
+/// the template of the request in its own configuration.
 ///
 /// The generator keeps its choices in the configuration and builds the list
-/// in the clip list of the channel it is given. A detached copy keeps both
-/// away from the running playout, which plays from that same list.
-pub(super) async fn generate_for_date(
-    manager: ChannelManager,
-    date: &str,
-    obj: PathsObj,
-) -> Result<JsonPlaylist, ServiceError> {
-    let manager = manager.detached().await;
-
-    playlist_path(&*manager.config.read().await, date)?;
-
-    let shuffle = obj.template.is_none().then_some(obj.shuffle);
+/// in the clip list of the channel it is given. The running playout plays
+/// from that same list, so the generator never gets the channel itself.
+pub(super) async fn generator_channel(
+    manager: &ChannelManager,
+    obj: &PathsObj,
+    dates: Vec<String>,
+) -> Result<ChannelManager, ServiceError> {
+    let generator = manager.detached().await;
 
     {
-        let mut config = manager.config.write().await;
+        let mut config = generator.config.write().await;
 
-        config.general.generate = Some(vec![date.to_string()]);
+        config.general.generate = Some(dates);
 
         if let Some(paths) = &obj.paths {
             let mut path_list = Vec::with_capacity(paths.len());
@@ -169,7 +165,22 @@ pub(super) async fn generate_for_date(
         config.general.template = obj.template.clone();
     }
 
-    generate_playlist(manager, shuffle).await
+    Ok(generator)
+}
+
+/// Generates the playlist of `date` from folders or from a template and
+/// stores it as the file of that day.
+pub(super) async fn generate_for_date(
+    manager: ChannelManager,
+    date: &str,
+    obj: PathsObj,
+) -> Result<JsonPlaylist, ServiceError> {
+    playlist_path(&*manager.config.read().await, date)?;
+
+    let shuffle = obj.template.is_none().then_some(obj.shuffle);
+    let generator = generator_channel(&manager, &obj, vec![date.to_string()]).await?;
+
+    generate_playlist(generator, shuffle).await
 }
 
 /// **Delete Playlist**

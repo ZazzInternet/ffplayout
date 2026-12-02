@@ -5,7 +5,8 @@ import { authFetch } from '@/composables/authFetch'
 const jsonHeaders = { 'Content-Type': 'application/json' }
 
 export type PlaylistSettings = Pick<StoredPlaylist, 'name' | 'color' | 'looped'>
-export type ScheduleEntryDraft = Omit<ScheduleEntry, 'id'> & { id?: number }
+/** An entry in the dialog; `start_now` opens it with the start set to now. */
+export type ScheduleEntryDraft = Omit<ScheduleEntry, 'id'> & { id?: number; start_now?: boolean }
 
 /** Prepared playlists of the selected channel and the calendar that plays them. */
 export const useLibrary = defineStore('library', {
@@ -16,10 +17,20 @@ export const useLibrary = defineStore('library', {
         isLoading: false,
         /** Counts stored changes, so views know when to read the calendar again. */
         version: 0,
+        /** A playlist that should become, or stop being, the default once confirmed. */
+        pendingDefault: null as PlaylistSummary | null,
+        /** A playlist that should be deleted once confirmed. */
+        pendingDelete: null as PlaylistSummary | null,
+        /** A playlist just created, whose name the editor offers to type. */
+        renameRequest: 0,
     }),
 
     getters: {
         defaultPlaylist: (state) => state.playlists.find((playlist) => playlist.is_default),
+        /** Calendar entries per playlist. */
+        entryCount: (state) => (id: number) => state.entries.filter((entry) => entry.playlist_id === id).length,
+        /** Playlists that can be scheduled; the default plays whenever nothing is. */
+        schedulable: (state) => state.playlists.filter((playlist) => !playlist.is_default),
         byId: (state) => (id: number | null | undefined) => state.playlists.find((playlist) => playlist.id === id),
     },
 
@@ -98,7 +109,12 @@ export const useLibrary = defineStore('library', {
             await this.load(channel)
         },
 
-        async saveEntry(channel: number, entry: ScheduleEntryDraft) {
+        async saveEntry(channel: number, draft: ScheduleEntryDraft) {
+            // Whether the dialog started at "now" is no part of the entry.
+            const entry = { ...draft }
+
+            delete entry.start_now
+
             const saved = await authFetch<ScheduleEntry>(
                 entry.id ? `/api/schedule/${channel}/${entry.id}` : `/api/schedule/${channel}`,
                 {

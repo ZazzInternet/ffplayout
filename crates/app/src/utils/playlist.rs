@@ -204,10 +204,8 @@ pub async fn write_playlist(
     Err(ServiceError::InternalServerError)
 }
 
-pub async fn generate_playlist(
-    manager: ChannelManager,
-    shuffle_override: Option<bool>,
-) -> Result<JsonPlaylist, ServiceError> {
+/// Resolves the folders of a generator template within the channel storage.
+pub(crate) async fn resolve_template_paths(manager: &ChannelManager) -> Result<(), ServiceError> {
     let (template, storage_root) = {
         let mut config = manager.config.write().await;
         (
@@ -233,6 +231,15 @@ pub async fn generate_playlist(
             config.general.template = Some(template);
         }
     }
+
+    Ok(())
+}
+
+pub async fn generate_playlist(
+    manager: ChannelManager,
+    shuffle_override: Option<bool>,
+) -> Result<JsonPlaylist, ServiceError> {
+    resolve_template_paths(&manager).await?;
 
     match playlist_generator(&manager, shuffle_override).await {
         Ok(playlists) => {

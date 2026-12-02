@@ -1,6 +1,9 @@
 <script setup lang="ts">
-import { onBeforeUnmount, watch } from 'vue'
+import { onBeforeUnmount, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+
+import { useModalFocus } from '@/composables/useModalFocus'
+
 const { t } = useI18n()
 
 const props = defineProps({
@@ -30,7 +33,26 @@ const props = defineProps({
         type: Boolean,
         default: false,
     },
+    /** Text of the confirm button; a verb says more than "OK". */
+    confirmLabel: {
+        type: String,
+        default: '',
+    },
+    /** `danger` for actions that delete or cannot be undone. */
+    variant: {
+        type: String as () => 'primary' | 'danger',
+        default: 'primary',
+    },
 })
+
+const titleId = useId()
+const dialog = ref<HTMLElement>()
+
+useModalFocus(
+    () => props.show,
+    dialog,
+    () => props.modalAction(false),
+)
 
 watch(
     () => props.show,
@@ -48,10 +70,17 @@ onBeforeUnmount(() => {
 </script>
 <template>
     <div v-if="show" class="z-50 fixed inset-0 flex justify-center bg-black/30 overflow-auto py-5">
-        <div class="flex flex-col bg-base-100 min-w-82.5 w-auto max-w-[90%] rounded-md p-5 shadow-xl my-auto">
+        <div
+            ref="dialog"
+            tabindex="-1"
+            class="flex flex-col bg-base-100 min-w-82.5 w-auto max-w-[90%] rounded-md p-5 shadow-xl my-auto outline-none"
+            role="dialog"
+            aria-modal="true"
+            :aria-labelledby="titleId"
+        >
             <div class="inline-block">
                 <div class="flex gap-2">
-                    <div class="font-bold text-lg truncate flex-1 w-0">{{ title }}</div>
+                    <div :id="titleId" class="font-bold text-lg truncate flex-1 w-0">{{ title }}</div>
                     <button
                         v-if="hideButtons"
                         class="btn btn-sm w-8 h-8 rounded-full"
@@ -70,19 +99,19 @@ onBeforeUnmount(() => {
                 </div>
             </div>
 
-            <div v-if="!hideButtons" class="flex justify-end mt-3">
-                <div class="join">
-                    <button class="btn btn-sm bg-base-300 hover:bg-base-300/50 join-item" @click="modalAction(false)">
-                        {{ t('cancel') }}
-                    </button>
-                    <button
-                        class="btn btn-sm bg-base-300 hover:bg-base-300/50 join-item"
-                        :disabled="confirmDisabled"
-                        @click="modalAction(true)"
-                    >
-                        {{ t('ok') }}
-                    </button>
-                </div>
+            <div v-if="!hideButtons" class="flex justify-end gap-2 mt-4">
+                <button type="button" class="btn btn-sm btn-ghost" @click="modalAction(false)">
+                    {{ t('cancel') }}
+                </button>
+                <button
+                    type="button"
+                    class="btn btn-sm"
+                    :class="variant === 'danger' ? 'btn-error' : 'btn-primary'"
+                    :disabled="confirmDisabled"
+                    @click="modalAction(true)"
+                >
+                    {{ confirmLabel || t('ok') }}
+                </button>
             </div>
         </div>
     </div>

@@ -334,6 +334,8 @@ declare global {
     }
 
     interface TemplateItem {
+        /** Identifies a block in the dialog; not sent. */
+        uid?: string
         start: string
         duration: string
         shuffle: boolean
@@ -348,6 +350,8 @@ declare global {
         paths?: string[]
         shuffle?: boolean
         template?: Template
+        /** Seconds a generated playlist should last; without it every file plays once. */
+        length?: number
     }
 
     interface SystemStatistics {

@@ -195,6 +195,69 @@ pub async fn generate_from_template(
     FolderSource::from_list(manager, media_list).await
 }
 
+/// Clips for a prepared playlist from the folders or the template in the
+/// configuration of `manager`, which has to be a detached copy of the channel:
+/// the folder source builds its list in the clip list of the channel.
+///
+/// Without a `length`, every file of the chosen folders plays once; with one,
+/// the files repeat in their order until it is filled. A prepared playlist is
+/// not bound to a day, so nothing is padded with filler.
+pub async fn program_generator(
+    manager: &ChannelManager,
+    shuffle_override: Option<bool>,
+    length: Option<f64>,
+) -> Vec<Media> {
+    let mut config = manager.config.read().await.clone();
+
+    if let Some(shuffle) = shuffle_override {
+        config.storage.shuffle = shuffle;
+    }
+
+    if let Some(template) = config.general.template.clone() {
+        generate_from_template(&config, manager, template).await;
+
+        return manager.current_list.lock().await.clone();
+    }
+
+    let mut folder = FolderSource::new(&config, manager.clone()).await;
+    let files = manager.current_list.lock().await.len();
+    let mut program = Vec::new();
+
+    // The folder source probes a file when it hands it out.
+    let Some(length) = length.filter(|length| length.is_finite() && *length > 0.0) else {
+        for _ in 0..files {
+            if let Some(item) = folder.next().await
+                && item.duration > 0.0
+            {
+                program.push(item);
+            }
+        }
+
+        return program;
+    };
+
+    let mut total = 0.0;
+    let mut misses = 0;
+
+    // Stop once no file fits into the remaining time any more.
+    while misses < files {
+        let Some(item) = folder.next().await else {
+            break;
+        };
+        let playtime = item.out - item.seek;
+
+        if playtime > 0.0 && total + playtime <= length {
+            total += playtime;
+            misses = 0;
+            program.push(item);
+        } else {
+            misses += 1;
+        }
+    }
+
+    program
+}
+
 /// Generate playlists
 pub async fn playlist_generator(
     manager: &ChannelManager,
@@ -325,7 +388,63 @@ pub async fn playlist_generator(
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
+    use crate::test_support::channel_manager;
+
+    /// A detached channel that generates from the sorted test media: 16
+    /// files from 10 seconds to one hour.
+    async fn sorted_media_generator() -> (ChannelManager, sqlx::SqlitePool) {
+        let (manager, pool) = channel_manager().await;
+        let generator = manager.detached().await;
+        let media = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests_assets/storage/media_sorted")
+            .canonicalize()
+            .unwrap();
+
+        {
+            let mut config = generator.config.write().await;
+
+            config.general.generate = Some(Vec::new());
+            config.storage.paths = vec![media];
+            config.storage.shuffle = false;
+        }
+
+        (generator, pool)
+    }
+
+    #[tokio::test]
+    async fn a_prepared_playlist_plays_every_file_once_without_a_length() {
+        let (generator, pool) = sorted_media_generator().await;
+        let program = program_generator(&generator, Some(false), None).await;
+
+        assert_eq!(program.len(), 16);
+        assert!(program.iter().all(|item| item.duration > 0.0));
+        assert!(program[0].source.ends_with("Aqua_00-00-30.mp4"));
+
+        pool.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_prepared_playlist_fills_its_length_without_filler() {
+        let (generator, pool) = sorted_media_generator().await;
+        let program = program_generator(&generator, Some(false), Some(400.0)).await;
+        let total: f64 = program.iter().map(|item| item.out - item.seek).sum();
+
+        // The eleven short files last five minutes together and then repeat;
+        // the files of half an hour and more never fit.
+        assert_eq!(total, 400.0);
+        assert!(program.len() > 11);
+        assert!(program.iter().all(|item| item.duration < 60.0));
+        assert!(
+            program
+                .iter()
+                .all(|item| item.source.contains("media_sorted"))
+        );
+
+        pool.close().await;
+    }
 
     fn clips() -> Vec<Media> {
         [

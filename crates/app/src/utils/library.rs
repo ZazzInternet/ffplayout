@@ -216,12 +216,33 @@ pub async fn list_schedule(manager: &ChannelManager) -> Result<Vec<ScheduleEntry
         .map_err(internal)
 }
 
+/// The default playlist plays whenever nothing is scheduled; an entry of its
+/// own would only restart it from the first clip.
+async fn ensure_schedulable(
+    manager: &ChannelManager,
+    playlist_id: i32,
+) -> Result<(), ServiceError> {
+    let playlist = handles::select_stored_playlist(&manager.db_pool, manager.id, playlist_id)
+        .await
+        .map_err(internal)?;
+
+    if playlist.is_some_and(|playlist| playlist.is_default) {
+        return Err(ServiceError::BadRequest(
+            "The default playlist plays whenever nothing is scheduled and cannot be scheduled"
+                .to_string(),
+        ));
+    }
+
+    Ok(())
+}
+
 pub async fn create_entry(
     manager: &ChannelManager,
     mut entry: ScheduleEntry,
 ) -> Result<ScheduleEntry, ServiceError> {
     entry.channel_id = manager.id;
     entry.validate().map_err(ServiceError::BadRequest)?;
+    ensure_schedulable(manager, entry.playlist_id).await?;
 
     let playlist_id = entry.playlist_id;
     let stored = handles::insert_schedule_entry(&manager.db_pool, entry)
@@ -240,6 +261,7 @@ pub async fn update_entry(
     mut entry: ScheduleEntry,
 ) -> Result<ScheduleEntry, ServiceError> {
     entry.validate().map_err(ServiceError::BadRequest)?;
+    ensure_schedulable(manager, entry.playlist_id).await?;
 
     let stored = handles::update_schedule_entry(&manager.db_pool, manager.id, id, entry)
         .await
@@ -410,6 +432,41 @@ mod tests {
                 fs::remove_dir_all(storage).await.unwrap();
             });
         });
+    }
+
+    #[tokio::test]
+    async fn the_default_playlist_cannot_be_scheduled() {
+        let (manager, pool) = channel_manager().await;
+        let storage = manager.config.read().await.channel.storage.clone();
+        let playlist = serde_json::from_value(serde_json::json!({
+            "name": "Padrão",
+            "program": [{"source": "/media/a.mp4", "in": 0.0, "out": 30.0, "duration": 30.0}],
+        }))
+        .unwrap();
+        let playlist = create_playlist(&manager, playlist).await.unwrap();
+        let entry = ScheduleEntry {
+            playlist_id: playlist.id,
+            start_at: "2026-12-02T14:00:00".to_string(),
+            end_at: "2026-12-02T17:00:00".to_string(),
+            ..ScheduleEntry::default()
+        };
+        let scheduled = create_entry(&manager, entry.clone()).await.unwrap();
+
+        set_default(&manager, Some(playlist.id)).await.unwrap();
+
+        // Becoming the default removed its entry; a new one is refused.
+        assert!(list_schedule(&manager).await.unwrap().is_empty());
+        assert!(matches!(
+            create_entry(&manager, entry.clone()).await,
+            Err(ServiceError::BadRequest(_))
+        ));
+        assert!(matches!(
+            update_entry(&manager, scheduled.id, entry).await,
+            Err(ServiceError::BadRequest(_))
+        ));
+
+        pool.close().await;
+        fs::remove_dir_all(storage).await.ok();
     }
 
     #[test]

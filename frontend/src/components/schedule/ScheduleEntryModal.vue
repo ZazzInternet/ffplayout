@@ -2,13 +2,18 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
+import GenericModal from '@/components/utils/GenericModal.vue'
+
 import { channelWallClock } from '@/composables/channelTime'
+import { useModalFocus } from '@/composables/useModalFocus'
 import {
     DAY,
     WALL_CLOCK,
     endOfDay,
     entryProblem,
+    firstOccurrence,
     formatLength,
+    formatWall,
     formatWallRange,
     wall,
     weekdayName,
@@ -45,19 +50,34 @@ const form = ref({
     repeat_until: '',
     hard_cut: true,
 })
+const initial = ref('')
 const saving = ref(false)
-const confirmDelete = ref(false)
+const showDelete = ref(false)
+/** An existing entry shows its playlist as text until it is to be changed. */
+const choosingPlaylist = ref(true)
+
+/** Playlists the entry can put on air: never the default, which plays whenever nothing is scheduled. */
+const choices = computed(() => {
+    const list = library.schedulable
+    const current = library.byId(form.value.playlist_id)
+
+    return current && !list.includes(current) ? [current, ...list] : list
+})
 
 watch(
     () => props.entry,
     (entry) => {
         if (!entry) return
 
-        confirmDelete.value = false
+        const wanted = library.byId(entry.playlist_id)
+        const playlistId = wanted && !wanted.is_default ? wanted.id : (library.schedulable[0]?.id ?? 0)
+
+        showDelete.value = false
+        choosingPlaylist.value = !entry.id
         form.value = {
             id: entry.id ?? 0,
-            playlist_id: entry.playlist_id,
-            startNow: false,
+            playlist_id: playlistId,
+            startNow: entry.start_now ?? false,
             start: wall(entry.start_at).format(INPUT),
             end: wall(entry.end_at).format(INPUT),
             repeat: entry.weekdays.length === 0 ? 'none' : entry.weekdays.length === 7 ? 'daily' : 'weekly',
@@ -65,9 +85,12 @@ watch(
             repeat_until: entry.repeat_until ?? '',
             hard_cut: entry.hard_cut,
         }
+        initial.value = JSON.stringify(form.value)
     },
     { immediate: true },
 )
+
+const dirty = computed(() => JSON.stringify(form.value) !== initial.value)
 
 function now() {
     return channelWallClock(configStore.channelTimezone)
@@ -92,23 +115,29 @@ const draft = computed<ScheduleEntryDraft>(() => {
 
 const problem = computed(() => {
     if (form.value.repeat === 'weekly' && form.value.weekdays.length === 0) return 'schedule.errorWeekdays'
+    if (draft.value.weekdays.length > 0 && !first.value) return 'schedule.errorNoOccurrence'
 
     return entryProblem(draft.value)
 })
 
 const playlist = computed(() => library.byId(form.value.playlist_id))
 const length = computed(() => wall(draft.value.end_at).diff(wall(draft.value.start_at), 'second'))
+/** When the entry first goes on air; for weekdays not always its start date. */
+const first = computed(() => firstOccurrence(draft.value))
+const firstEnd = computed(() =>
+    first.value ? wall(first.value).add(length.value, 'second').format(WALL_CLOCK) : draft.value.end_at,
+)
 
-/** A playlist that plays once and is shorter than its time: what follows it. */
+/** A playlist that plays once and is shorter than its time hands over early. */
 const endsEarly = computed(
     () => playlist.value && !playlist.value.looped && playlist.value.length > 0 && playlist.value.length < length.value,
 )
 
 /** A plain sentence that says what the entry does. */
 const summary = computed(() => {
-    if (problem.value || !playlist.value) return ''
+    if (problem.value || !playlist.value || !first.value) return ''
 
-    const range = formatWallRange(draft.value.start_at, draft.value.end_at, locale.value)
+    const range = formatWallRange(first.value, firstEnd.value, locale.value)
     const days = draft.value.weekdays
 
     if (days.length === 0) return t('schedule.summaryOnce', { name: playlist.value.name, range })
@@ -117,12 +146,55 @@ const summary = computed(() => {
         days.length === 7 ? t('schedule.everyDay') : days.map((day) => weekdayName(day, locale.value)).join(', ')
     const until = draft.value.repeat_until
         ? t('schedule.summaryUntil', {
-              date: wall(draft.value.repeat_until).toDate().toLocaleDateString(locale.value, { timeZone: 'UTC' }),
+              date: formatWall(`${draft.value.repeat_until}T12:00:00`, locale.value, { dateStyle: 'short' }),
           })
         : t('schedule.summaryForever')
 
     return t('schedule.summaryRepeat', { name: playlist.value.name, range, days: names, until })
 })
+
+/** What the calendar puts on air when this entry hands over, the first time. */
+const followUp = ref('')
+let followRequest = 0
+
+watch(
+    () => [problem.value, first.value, firstEnd.value, endsEarly.value, playlist.value?.length],
+    async () => {
+        const channel = configStore.channels[configStore.i]?.id
+        const current = ++followRequest
+
+        followUp.value = ''
+
+        if (problem.value || !first.value || !channel || !playlist.value) return
+
+        const handOver = endsEarly.value
+            ? wall(first.value).add(Math.round(playlist.value.length), 'second').format(WALL_CLOCK)
+            : firstEnd.value
+
+        try {
+            const timeline = await library.timeline(
+                channel,
+                handOver,
+                wall(handOver).add(1, 'minute').format(WALL_CLOCK),
+            )
+            const next = timeline.segments[0]
+
+            if (current !== followRequest || !next || (form.value.id && next.entry_id === form.value.id)) return
+
+            const name = library.byId(next.playlist_id)?.name ?? ''
+
+            followUp.value =
+                next.kind === 'schedule'
+                    ? t('schedule.followEntry', { name })
+                    : next.kind === 'default'
+                      ? t('schedule.followDefault', { name })
+                      : t('schedule.followFiller')
+        } catch {
+            // The sentence is a help; the entry can be saved without it.
+        }
+    },
+    { immediate: true },
+)
 
 function setStartMode(startNow: boolean) {
     form.value.startNow = startNow
@@ -134,8 +206,8 @@ function startTime() {
     return wall(form.value.startNow ? now() : form.value.start)
 }
 
-function endAfter(minutes: number) {
-    form.value.end = startTime().add(minutes, 'minute').format(INPUT)
+function endAfter(hours: number) {
+    form.value.end = startTime().add(hours, 'hour').format(INPUT)
 }
 
 function endAtMidnight() {
@@ -157,6 +229,17 @@ function setRepeat(repeat: Repeat) {
     }
 }
 
+/** Closing keeps nothing that was typed; ask when something was. */
+function requestClose() {
+    if (dirty.value && !window.confirm(t('schedule.discardQuestion'))) return
+
+    emit('close')
+}
+
+const dialog = ref<HTMLElement>()
+
+useModalFocus(() => Boolean(props.entry), dialog, requestClose)
+
 async function save() {
     const channel = configStore.channels[configStore.i]?.id
 
@@ -175,15 +258,12 @@ async function save() {
     }
 }
 
-async function remove() {
+async function remove(confirmed: boolean) {
     const channel = configStore.channels[configStore.i]?.id
 
-    if (!channel || !form.value.id) return
+    showDelete.value = false
 
-    if (!confirmDelete.value) {
-        confirmDelete.value = true
-        return
-    }
+    if (!confirmed || !channel || !form.value.id) return
 
     try {
         await library.removeEntry(channel, form.value.id)
@@ -203,10 +283,11 @@ const minRepeatUntil = computed(() => startTime().format(DAY))
         role="dialog"
         aria-modal="true"
         :aria-label="t(form.id ? 'schedule.edit' : 'schedule.add')"
-        @keydown.esc="emit('close')"
     >
         <form
-            class="my-auto flex w-[min(34rem,92vw)] flex-col gap-4 rounded-md bg-base-100 p-5 shadow-xl"
+            ref="dialog"
+            tabindex="-1"
+            class="my-auto flex w-[min(34rem,92vw)] flex-col gap-4 rounded-md bg-base-100 p-5 shadow-xl outline-none"
             @submit.prevent="save"
         >
             <div class="flex items-center gap-2">
@@ -216,7 +297,7 @@ const minRepeatUntil = computed(() => startTime().format(DAY))
                     class="btn btn-sm btn-circle btn-ghost"
                     :title="t('close')"
                     :aria-label="t('close')"
-                    @click="emit('close')"
+                    @click="requestClose"
                 >
                     <i class="bi-x-lg" aria-hidden="true" />
                 </button>
@@ -224,16 +305,36 @@ const minRepeatUntil = computed(() => startTime().format(DAY))
 
             <fieldset class="fieldset">
                 <legend class="fieldset-legend">{{ t('schedule.playlist') }}</legend>
-                <div class="flex items-center gap-2">
+                <p v-if="choices.length === 0" class="text-sm text-warning">
+                    <i class="bi-info-circle" aria-hidden="true" />
+                    {{ t('schedule.noSchedulable') }}
+                </p>
+                <div v-else-if="!choosingPlaylist" class="flex items-center gap-2">
+                    <span
+                        class="size-4 shrink-0 rounded-full"
+                        :style="{ backgroundColor: playlist?.color }"
+                        aria-hidden="true"
+                    />
+                    <span class="truncate font-semibold">{{ playlist?.name }}</span>
+                    <span class="text-xs text-base-content/60">
+                        {{ formatLength(playlist?.length ?? 0) }} ·
+                        {{ t(playlist?.looped ? 'library.looped' : 'library.once') }}
+                    </span>
+                    <button type="button" class="btn btn-ghost btn-xs ms-auto" @click="choosingPlaylist = true">
+                        <i class="bi-arrow-left-right" aria-hidden="true" />
+                        {{ t('schedule.changePlaylist') }}
+                    </button>
+                </div>
+                <div v-else class="flex items-center gap-2">
                     <span
                         class="size-4 shrink-0 rounded-full border border-base-content/20"
                         :style="{ backgroundColor: playlist?.color ?? 'transparent' }"
                         aria-hidden="true"
                     />
                     <select v-model.number="form.playlist_id" class="select select-sm w-full" required>
-                        <option v-for="item in library.playlists" :key="item.id" :value="item.id">
-                            {{ item.name }} · {{ formatLength(item.length) }}
-                            {{ item.looped ? '∞' : `(${t('library.once')})` }}
+                        <option v-for="item in choices" :key="item.id" :value="item.id">
+                            {{ item.name }} · {{ formatLength(item.length) }} ·
+                            {{ t(item.looped ? 'library.looped' : 'library.once') }}
                         </option>
                     </select>
                 </div>
@@ -246,7 +347,7 @@ const minRepeatUntil = computed(() => startTime().format(DAY))
                         <button
                             type="button"
                             class="btn btn-xs join-item flex-1"
-                            :class="form.startNow ? 'btn-primary' : 'btn-outline border-base-content/30'"
+                            :class="form.startNow ? 'choice-on' : 'choice-off'"
                             :aria-pressed="form.startNow"
                             @click="setStartMode(true)"
                         >
@@ -256,7 +357,7 @@ const minRepeatUntil = computed(() => startTime().format(DAY))
                         <button
                             type="button"
                             class="btn btn-xs join-item flex-1"
-                            :class="!form.startNow ? 'btn-primary' : 'btn-outline border-base-content/30'"
+                            :class="!form.startNow ? 'choice-on' : 'choice-off'"
                             :aria-pressed="!form.startNow"
                             @click="setStartMode(false)"
                         >
@@ -265,13 +366,14 @@ const minRepeatUntil = computed(() => startTime().format(DAY))
                         </button>
                     </div>
                     <input
+                        v-if="!form.startNow"
                         v-model="form.start"
                         type="datetime-local"
                         class="input input-sm w-full"
-                        :disabled="form.startNow"
-                        :required="!form.startNow"
+                        required
                         :aria-label="t('schedule.start')"
                     />
+                    <p v-else class="text-xs text-base-content/70">{{ t('schedule.nowHelp') }}</p>
                 </fieldset>
 
                 <fieldset class="fieldset">
@@ -280,16 +382,16 @@ const minRepeatUntil = computed(() => startTime().format(DAY))
                         <button
                             type="button"
                             class="btn btn-xs btn-outline border-base-content/30 join-item flex-1"
-                            @click="endAfter(60)"
+                            @click="endAfter(1)"
                         >
-                            +1 h
+                            {{ t('schedule.plusHours', { hours: 1 }) }}
                         </button>
                         <button
                             type="button"
                             class="btn btn-xs btn-outline border-base-content/30 join-item flex-1"
-                            @click="endAfter(180)"
+                            @click="endAfter(3)"
                         >
-                            +3 h
+                            {{ t('schedule.plusHours', { hours: 3 }) }}
                         </button>
                         <button
                             type="button"
@@ -317,7 +419,7 @@ const minRepeatUntil = computed(() => startTime().format(DAY))
                         :key="option"
                         type="button"
                         class="btn btn-sm join-item flex-1"
-                        :class="form.repeat === option ? 'btn-primary' : 'btn-outline border-base-content/30'"
+                        :class="form.repeat === option ? 'choice-on' : 'choice-off'"
                         :aria-pressed="form.repeat === option"
                         @click="setRepeat(option)"
                     >
@@ -330,18 +432,26 @@ const minRepeatUntil = computed(() => startTime().format(DAY))
                         :key="day"
                         type="button"
                         class="btn btn-sm min-w-12 flex-1 capitalize"
-                        :class="form.weekdays.includes(day) ? 'btn-primary' : 'btn-outline border-base-content/30'"
+                        :class="form.weekdays.includes(day) ? 'choice-on' : 'choice-off'"
                         :aria-pressed="form.weekdays.includes(day)"
                         @click="toggleWeekday(day)"
                     >
                         {{ weekdayName(day, locale) }}
                     </button>
                 </div>
-                <label v-if="form.repeat !== 'none'" class="mt-2 flex flex-wrap items-center gap-2 text-sm">
-                    {{ t('schedule.repeatUntil') }}
-                    <input v-model="form.repeat_until" type="date" class="input input-sm w-44" :min="minRepeatUntil" />
-                    <span class="text-xs text-base-content/60">{{ t('schedule.repeatUntilHelp') }}</span>
-                </label>
+                <template v-if="form.repeat !== 'none'">
+                    <p class="mt-1 text-xs text-base-content/70">{{ t('schedule.repeatStartHelp') }}</p>
+                    <label class="mt-2 flex flex-wrap items-center gap-2 text-sm">
+                        {{ t('schedule.repeatUntil') }}
+                        <input
+                            v-model="form.repeat_until"
+                            type="date"
+                            class="input input-sm w-44"
+                            :min="minRepeatUntil"
+                        />
+                        <span class="text-xs text-base-content/60">{{ t('schedule.repeatUntilHelp') }}</span>
+                    </label>
+                </template>
             </fieldset>
 
             <fieldset class="fieldset">
@@ -360,6 +470,10 @@ const minRepeatUntil = computed(() => startTime().format(DAY))
                         <span class="block text-xs text-base-content/70">{{ t('schedule.cutSoftHelp') }}</span>
                     </span>
                 </label>
+                <p v-if="endsEarly" class="px-2 text-xs text-base-content/70">
+                    <i class="bi-info-circle" aria-hidden="true" />
+                    {{ t('schedule.cutEndsEarly') }}
+                </p>
             </fieldset>
 
             <div
@@ -376,28 +490,32 @@ const minRepeatUntil = computed(() => startTime().format(DAY))
                     <p v-if="endsEarly" class="mt-1 text-xs text-base-content/70">
                         {{ t('schedule.endsEarly', { length: formatLength(playlist?.length ?? 0) }) }}
                     </p>
+                    <p v-if="followUp" class="mt-1 text-xs text-base-content/70">{{ followUp }}</p>
                     <p class="mt-1 text-xs text-base-content/70">{{ t('schedule.overlapHelp') }}</p>
                 </template>
             </div>
 
             <div class="flex items-center gap-2">
-                <button
-                    v-if="form.id"
-                    type="button"
-                    class="btn btn-sm"
-                    :class="confirmDelete ? 'btn-error' : 'btn-ghost text-error'"
-                    @click="remove"
-                >
+                <button v-if="form.id" type="button" class="btn btn-sm btn-ghost text-error" @click="showDelete = true">
                     <i class="bi-trash" aria-hidden="true" />
-                    {{ t(confirmDelete ? 'schedule.deleteConfirm' : 'schedule.delete') }}
+                    {{ t('schedule.delete') }}
                 </button>
                 <span class="flex-1" />
-                <button type="button" class="btn btn-sm btn-ghost" @click="emit('close')">{{ t('cancel') }}</button>
+                <button type="button" class="btn btn-sm btn-ghost" @click="requestClose">{{ t('cancel') }}</button>
                 <button type="submit" class="btn btn-sm btn-primary" :disabled="Boolean(problem) || saving">
                     <span v-if="saving" class="loading loading-spinner loading-xs" aria-hidden="true" />
                     {{ t('schedule.save') }}
                 </button>
             </div>
         </form>
+
+        <GenericModal
+            :show="showDelete"
+            :title="t('schedule.delete')"
+            :text="t('schedule.deleteQuestion')"
+            :confirm-label="t('schedule.deleteConfirmButton')"
+            variant="danger"
+            :modal-action="remove"
+        />
     </div>
 </template>

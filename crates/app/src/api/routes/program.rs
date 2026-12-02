@@ -10,7 +10,11 @@ use crate::{
         state::AppState,
     },
     db::models::Role,
-    utils::{errors::ServiceError, program::build_program},
+    utils::{
+        errors::ServiceError,
+        library::uses_calendar,
+        program::{build_calendar_program, build_program},
+    },
 };
 
 pub use crate::utils::program::{ProgramItem, ProgramObj};
@@ -57,7 +61,13 @@ pub async fn get_program(
     .ok_or_else(|| ServiceError::BadRequest(format!("Channel {id} not found!")))?;
 
     let config = manager.config.read().await.clone();
-    let program = build_program(&config, obj).await?;
+
+    // A channel that plays by calendar has no playlist file per day.
+    let program = if uses_calendar(&config) {
+        build_calendar_program(&manager, obj).await?
+    } else {
+        build_program(&config, obj).await?
+    };
 
     Ok(Json(program))
 }

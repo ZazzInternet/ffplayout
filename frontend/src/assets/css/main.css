@@ -329,3 +329,18 @@ multiselect customization
         outline-offset: 2px;
     }
 }
+
+/*
+    One of several choices (segmented buttons). The chosen one is inverted so
+    it stands out in both themes; the others stay outlined.
+*/
+.btn.choice-on {
+    background-color: var(--color-base-content);
+    border-color: var(--color-base-content);
+    color: var(--color-base-100);
+}
+
+.btn.choice-off {
+    background-color: transparent;
+    border-color: color-mix(in srgb, var(--color-base-content) 30%, transparent);
+}

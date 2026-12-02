@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import ChannelZone from '@/components/channel/ChannelZone.vue'
+import GenericModal from '@/components/utils/GenericModal.vue'
 import { channelWallClock } from '@/composables/channelTime'
 import {
     DAY,
@@ -228,11 +229,7 @@ function entryOf(segment: TimelineSegment) {
 
 function newEntry(start: string, playlistId?: number) {
     emit('add', {
-        playlist_id:
-            playlistId ??
-            library.playlists.find((playlist) => !playlist.is_default)?.id ??
-            library.playlists[0]?.id ??
-            0,
+        playlist_id: playlistId ?? library.schedulable[0]?.id ?? 0,
         start_at: start,
         end_at: wall(start).add(1, 'hour').format(WALL_CLOCK),
         weekdays: [],
@@ -245,7 +242,14 @@ function addNow() {
     newEntry(wall(now.value).add(1, 'hour').startOf('hour').format(WALL_CLOCK))
 }
 
-/** A click on a scheduled block opens its entry, one beside it starts a new entry there. */
+/** Choices for a time span of the default playlist, shown where it was clicked. */
+const blockMenu = ref<{ x: number; y: number; start: string; playlistId: number } | null>(null)
+
+/**
+ * A click on a scheduled block opens its entry. On the default playlist it
+ * offers to open that playlist or to schedule something there; on the
+ * filler it starts a new entry right away.
+ */
 function clickBlock(event: MouseEvent, block: DayBlock, day: string) {
     const entry = block.segment.kind === 'schedule' ? entryOf(block.segment) : undefined
 
@@ -258,7 +262,28 @@ function clickBlock(event: MouseEvent, block: DayBlock, day: string) {
 
     if (!column) return
 
-    newEntry(timeAt(day, (event.clientY - column.top) / column.height))
+    const start = timeAt(day, (event.clientY - column.top) / column.height)
+
+    if (block.segment.kind === 'default' && block.segment.playlist_id) {
+        blockMenu.value = { x: event.clientX, y: event.clientY, start, playlistId: block.segment.playlist_id }
+        return
+    }
+
+    newEntry(start)
+}
+
+function pickFromBlock(action: 'open' | 'schedule') {
+    const menu = blockMenu.value
+
+    blockMenu.value = null
+
+    if (!menu) return
+
+    if (action === 'open') {
+        emit('openPlaylist', menu.playlistId)
+    } else {
+        newEntry(menu.start)
+    }
 }
 
 const legendColor = computed(() => library.defaultPlaylist?.color ?? library.playlists[0]?.color ?? '#3b82f6')
@@ -301,8 +326,14 @@ function repeatText(entry: ScheduleEntry): string {
     return `${names}${until}`
 }
 
-async function removeEntry(entry: ScheduleEntry) {
-    if (!channel.value || !window.confirm(t('schedule.deleteQuestion'))) return
+const deleting = ref<ScheduleEntry | null>(null)
+
+async function removeEntry(confirmed: boolean) {
+    const entry = deleting.value
+
+    deleting.value = null
+
+    if (!confirmed || !entry || !channel.value) return
 
     try {
         await library.removeEntry(channel.value, entry.id)
@@ -387,16 +418,16 @@ async function removeEntry(entry: ScheduleEntry) {
                 <button class="btn btn-sm join-item" @click="showToday">{{ t('schedule.today') }}</button>
                 <button
                     class="btn btn-sm join-item"
-                    :title="t('schedule.previous')"
-                    :aria-label="t('schedule.previous')"
+                    :title="t(view === 'week' ? 'schedule.previousWeek' : 'schedule.previousMonth')"
+                    :aria-label="t(view === 'week' ? 'schedule.previousWeek' : 'schedule.previousMonth')"
                     @click="move(-1)"
                 >
                     <i class="bi-chevron-left" aria-hidden="true" />
                 </button>
                 <button
                     class="btn btn-sm join-item"
-                    :title="t('schedule.next')"
-                    :aria-label="t('schedule.next')"
+                    :title="t(view === 'week' ? 'schedule.nextWeek' : 'schedule.nextMonth')"
+                    :aria-label="t(view === 'week' ? 'schedule.nextWeek' : 'schedule.nextMonth')"
                     @click="move(1)"
                 >
                     <i class="bi-chevron-right" aria-hidden="true" />
@@ -414,22 +445,22 @@ async function removeEntry(entry: ScheduleEntry) {
                     v-for="option in ['week', 'month'] as const"
                     :key="option"
                     class="btn btn-sm join-item"
-                    :class="view === option ? 'btn-primary' : 'btn-outline border-base-content/30'"
+                    :class="view === option ? 'choice-on' : 'choice-off'"
                     :aria-pressed="view === option"
                     @click="view = option"
                 >
                     {{ t(`schedule.view_${option}`) }}
                 </button>
             </div>
-            <button class="btn btn-sm btn-primary" :disabled="library.playlists.length === 0" @click="addNow">
+            <button class="btn btn-sm btn-primary" :disabled="library.schedulable.length === 0" @click="addNow">
                 <i class="bi-calendar-plus" aria-hidden="true" />
                 {{ t('schedule.add') }}
             </button>
         </div>
 
-        <p v-if="!library.isLoading && library.playlists.length === 0" class="alert text-sm">
+        <p v-if="!library.isLoading && library.schedulable.length === 0" class="alert text-sm">
             <i class="bi-info-circle" aria-hidden="true" />
-            {{ t('schedule.noPlaylists') }}
+            {{ t(library.playlists.length === 0 ? 'schedule.noPlaylists' : 'schedule.noSchedulable') }}
         </p>
 
         <!-- Week: one column per day, what is on air from top to bottom. -->
@@ -572,7 +603,7 @@ async function removeEntry(entry: ScheduleEntry) {
                         class="mt-auto self-end rounded px-1 text-xs text-base-content/40 hover:bg-base-300 hover:text-base-content"
                         :title="t('schedule.addOnDay')"
                         :aria-label="t('schedule.addOnDay')"
-                        :disabled="library.playlists.length === 0"
+                        :disabled="library.schedulable.length === 0"
                         @click="newEntry(`${day}T12:00:00`)"
                     >
                         <i class="bi-plus-lg" aria-hidden="true" />
@@ -589,7 +620,7 @@ async function removeEntry(entry: ScheduleEntry) {
             <span class="flex items-center gap-1.5">
                 <span
                     class="size-3 rounded-sm border border-base-content/30"
-                    :style="{ backgroundColor: `color-mix(in srgb, ${legendColor} 25%, transparent)` }"
+                    :style="{ backgroundColor: `color-mix(in srgb, ${legendColor} 14%, transparent)` }"
                     aria-hidden="true"
                 />
                 {{ t('schedule.legendDefault') }}
@@ -617,8 +648,9 @@ async function removeEntry(entry: ScheduleEntry) {
                 <li
                     v-for="row in visibleRows"
                     :key="row.entry.id"
-                    class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 text-sm"
+                    class="flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 text-sm hover:bg-base-200"
                     :class="{ 'opacity-55': row.state === 'past' }"
+                    @click="emit('edit', row.entry)"
                 >
                     <span
                         class="size-3 shrink-0 rounded-full"
@@ -664,7 +696,7 @@ async function removeEntry(entry: ScheduleEntry) {
                             class="btn btn-xs join-item"
                             :title="t('schedule.edit')"
                             :aria-label="t('schedule.edit')"
-                            @click="emit('edit', row.entry)"
+                            @click.stop="emit('edit', row.entry)"
                         >
                             <i class="bi-pencil-square" aria-hidden="true" />
                         </button>
@@ -672,7 +704,7 @@ async function removeEntry(entry: ScheduleEntry) {
                             class="btn btn-xs join-item hover:btn-error"
                             :title="t('schedule.delete')"
                             :aria-label="t('schedule.delete')"
-                            @click="removeEntry(row.entry)"
+                            @click.stop="deleting = row.entry"
                         >
                             <i class="bi-trash" aria-hidden="true" />
                         </button>
@@ -680,6 +712,46 @@ async function removeEntry(entry: ScheduleEntry) {
                 </li>
             </ul>
         </div>
+
+        <!-- Choices for a click on the default playlist in the week view. -->
+        <div v-if="blockMenu" class="fixed inset-0 z-40" @click="blockMenu = null" @keydown.esc="blockMenu = null">
+            <ul
+                role="menu"
+                class="menu menu-sm fixed w-60 rounded-box border border-base-content/20 bg-base-100 p-1 shadow-xl"
+                :style="{
+                    left: `min(${blockMenu.x}px, calc(100vw - 16rem))`,
+                    top: `min(${blockMenu.y}px, calc(100vh - 6rem))`,
+                }"
+                @click.stop
+            >
+                <li role="none">
+                    <button type="button" role="menuitem" @click="pickFromBlock('open')">
+                        <i class="bi-collection-play" aria-hidden="true" />
+                        {{ t('schedule.openDefault') }}
+                    </button>
+                </li>
+                <li role="none">
+                    <button
+                        type="button"
+                        role="menuitem"
+                        :disabled="library.schedulable.length === 0"
+                        @click="pickFromBlock('schedule')"
+                    >
+                        <i class="bi-calendar-plus" aria-hidden="true" />
+                        {{ t('schedule.scheduleHere', { time: time(blockMenu.start) }) }}
+                    </button>
+                </li>
+            </ul>
+        </div>
+
+        <GenericModal
+            :show="Boolean(deleting)"
+            :title="t('schedule.delete')"
+            :text="t('schedule.deleteQuestion')"
+            :confirm-label="t('schedule.deleteConfirmButton')"
+            variant="danger"
+            :modal-action="removeEntry"
+        />
     </section>
 </template>
 <style scoped>
