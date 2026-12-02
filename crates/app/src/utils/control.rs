@@ -174,20 +174,27 @@ pub async fn control_state(
         }
     };
 
+    // The clip on air is the first one: there is nothing to go back to. The
+    // navigation is dropped uncommitted, so the clip on air is not skipped.
+    if *command == PlayerCtl::Back && (index <= 1 || current_list.len() <= 1) {
+        return Ok(Map::from_iter([
+            ("operation".to_string(), json!("ignored")),
+            ("reason".to_string(), json!("first_clip")),
+        ]));
+    }
+
     match command {
         PlayerCtl::Back => {
-            if index > 1 && current_list.len() > 1 {
-                let media = current_list[index - 2].clone();
-                shift = clip_shift(&media);
+            let media = current_list[index - 2].clone();
+            shift = clip_shift(&media);
 
-                info!(channel = id; "Move to last clip");
+            info!(channel = id; "Move to last clip");
 
-                previous_index = Some(index - 2);
+            previous_index = Some(index - 2);
 
-                data_map.insert("operation".to_string(), json!("move_to_last"));
-                data_map.insert("shifted_seconds".to_string(), json!(shift));
-                data_map.insert("media".to_string(), get_media_map(media));
-            }
+            data_map.insert("operation".to_string(), json!("move_to_last"));
+            data_map.insert("shifted_seconds".to_string(), json!(shift));
+            data_map.insert("media".to_string(), get_media_map(media));
         }
 
         PlayerCtl::Next => {
@@ -448,6 +455,49 @@ mod tests {
             assert_eq!(manager.channel.lock().await.time_shift, 42.0);
             assert!(control.try_activate_live().is_some());
         }
+    }
+
+    #[tokio::test]
+    async fn back_on_the_first_clip_keeps_the_clip_on_air() {
+        let manager = manager().await;
+
+        // The first clip is on air: the reader continues with the second.
+        manager.current_index.store(1, Ordering::SeqCst);
+
+        let response = control_state(&manager.db_pool, &manager, &PlayerCtl::Back)
+            .await
+            .unwrap();
+
+        assert_eq!(response["operation"], "ignored");
+        assert_eq!(response["reason"], "first_clip");
+        assert_eq!(manager.current_index.load(Ordering::SeqCst), 1);
+        assert!(
+            manager
+                .playback_control
+                .lock()
+                .await
+                .try_activate_live()
+                .is_some(),
+            "an ignored command must not skip the clip on air"
+        );
+    }
+
+    #[tokio::test]
+    async fn back_on_a_later_clip_moves_to_the_clip_before() {
+        let manager = manager().await;
+
+        sqlx::query("DROP TRIGGER reject_stat_update")
+            .execute(&manager.db_pool)
+            .await
+            .unwrap();
+
+        // The second clip is on air.
+        let response = control_state(&manager.db_pool, &manager, &PlayerCtl::Back)
+            .await
+            .unwrap();
+
+        assert_eq!(response["operation"], "move_to_last");
+        assert_eq!(manager.current_index.load(Ordering::SeqCst), 0);
     }
 
     #[tokio::test]

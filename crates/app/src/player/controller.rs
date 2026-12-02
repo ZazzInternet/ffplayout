@@ -538,6 +538,20 @@ impl ChannelManager {
             .cloned()
     }
 
+    /// A copy of the channel for work that must not reach the running
+    /// playout, such as generating a playlist. It has its own configuration
+    /// and its own clip list; everything else is shared.
+    pub async fn detached(&self) -> Self {
+        let config = self.config.read().await.clone();
+
+        Self {
+            config: Arc::new(RwLock::new(config)),
+            current_list: Arc::new(Mutex::new(Vec::new())),
+            current_index: Arc::new(AtomicUsize::new(0)),
+            ..self.clone()
+        }
+    }
+
     pub fn is_paused(&self) -> bool {
         self.hold.load(Ordering::SeqCst)
     }

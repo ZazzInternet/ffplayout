@@ -132,11 +132,17 @@ pub async fn gen_playlist(
 
 /// Generates the playlist of `date` from folders or from a template and
 /// stores it as the file of that day.
+///
+/// The generator keeps its choices in the configuration and builds the list
+/// in the clip list of the channel it is given. A detached copy keeps both
+/// away from the running playout, which plays from that same list.
 pub(super) async fn generate_for_date(
     manager: ChannelManager,
     date: &str,
     obj: PathsObj,
 ) -> Result<JsonPlaylist, ServiceError> {
+    let manager = manager.detached().await;
+
     playlist_path(&*manager.config.read().await, date)?;
 
     let shuffle = obj.template.is_none().then_some(obj.shuffle);
@@ -195,5 +201,44 @@ pub async fn del_playlist(
     match delete_playlist(&config, &date).await {
         Ok(m) => Ok(Json(m)),
         Err(e) => Err(e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+    use crate::{player::utils::Media, test_support::channel_manager};
+
+    #[tokio::test]
+    async fn generating_leaves_the_running_playout_alone() {
+        let (manager, pool) = channel_manager().await;
+        let on_air = Media {
+            source: "on-air.mp4".to_string(),
+            out: 30.0,
+            duration: 30.0,
+            ..Media::default()
+        };
+        let running_paths = vec![PathBuf::from("/running/path")];
+        let storage = manager.config.read().await.channel.storage.clone();
+
+        *manager.current_list.lock().await = vec![on_air];
+        manager.config.write().await.storage.paths = running_paths.clone();
+
+        // The outcome does not matter: the storage holds no media.
+        let _ = generate_for_date(manager.clone(), "2026-12-24", PathsObj::default()).await;
+
+        let list = manager.current_list.lock().await.clone();
+        let config = manager.config.read().await.clone();
+
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].source, "on-air.mp4");
+        assert_eq!(config.storage.paths, running_paths);
+        assert!(config.general.generate.is_none());
+        assert!(config.general.template.is_none());
+
+        pool.close().await;
+        tokio::fs::remove_dir_all(storage).await.ok();
     }
 }

@@ -273,6 +273,7 @@ export default {
         volume: 'Volume',
         mute: 'Mute',
         navigationDisabledLive: 'Playlist navigation is unavailable during live ingest.',
+        firstClip: 'The clip on air is the first one; there is no previous clip.',
         unlockControls: 'Unlock controls',
         lockControls: 'Lock controls',
         controlsLocked: 'Unlock the playout controls to use this control.',

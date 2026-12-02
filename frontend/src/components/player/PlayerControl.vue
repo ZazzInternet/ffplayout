@@ -506,6 +506,8 @@ const controlPlayout = throttle(async (state: string) => {
         .then((result) => {
             if (result.reason === 'live_ingest_active') {
                 indexStore.msgAlert('warning', t('control.navigationDisabledLive'), 3)
+            } else if (result.reason === 'first_clip') {
+                indexStore.msgAlert('warning', t('control.firstClip'), 3)
             }
         })
         .catch((e) => {

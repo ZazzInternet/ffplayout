@@ -276,6 +276,7 @@ export default {
         volume: 'Volume',
         mute: 'Silenciar',
         navigationDisabledLive: 'A navegação da playlist está desativada durante a ingestão ao vivo.',
+        firstClip: 'O clipe no ar é o primeiro; não há clipe anterior.',
         unlockControls: 'Desbloquear controles',
         lockControls: 'Bloquear controles',
         controlsLocked: 'Desbloqueie os controles de playout para usar este controle.',

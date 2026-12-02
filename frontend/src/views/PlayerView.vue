@@ -24,6 +24,7 @@ import ScheduleEntryModal from '@/components/schedule/ScheduleEntryModal.vue'
 
 import { authFetch } from '@/composables/authFetch'
 import { channelWallClock } from '@/composables/channelTime'
+import { splitPoints } from '@/composables/clipSplit'
 import { browseChannelPaths } from '@/composables/fileBrowser'
 import { stringFormatter, playlistOperations } from '@/composables/helper'
 import { createFilePreviewUrl, storagePreviewPath } from '@/composables/fileAccess'
@@ -396,10 +397,10 @@ async function setPreviewData(path: string) {
 }
 
 function splitClip() {
-    splitTimes.value = []
-    for (let i = 0; i < splitCount.value; i++) {
-        splitTimes.value.push({ id: i, val: (newSource.value.out / (splitCount.value + 1)) * (i + 1) })
-    }
+    splitTimes.value = splitPoints(newSource.value.in, newSource.value.out, splitCount.value).map((val, id) => ({
+        id,
+        val,
+    }))
 }
 
 function splitSource(pos: number) {
@@ -421,14 +422,22 @@ function splitSource(pos: number) {
     }
 
     const source = cloneDeep(newSource.value)
-    source.in = splitTimes.value[splitCount.value - 1]?.val ?? 0
+    source.in = splitTimes.value[splitTimes.value.length - 1]?.val ?? source.in
 
     if (pos === -1) {
         playlistStore.playlist.push(source)
     } else {
-        playlistStore.playlist.splice(pos + splitCount.value, 0, source)
+        playlistStore.playlist.splice(pos + splitTimes.value.length, 0, source)
     }
 }
+
+// Cut points belong to the in and out points they were made for.
+watch(
+    () => [newSource.value.in, newSource.value.out],
+    () => {
+        if (splitCount.value > 0) splitClip()
+    },
+)
 
 function processSource(process: boolean) {
     if (process && inspectingSource.value) return

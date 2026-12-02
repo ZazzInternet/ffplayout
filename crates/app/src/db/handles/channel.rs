@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 
+use jiff::tz::TimeZone;
 use sqlx::{
     Executor, Sqlite,
     sqlite::{SqlitePool, SqliteQueryResult},
@@ -56,12 +57,7 @@ pub async fn update_channel(
 ) -> Result<SqliteQueryResult, ProcessError> {
     const QUERY: &str = "UPDATE channels SET name = $2, preview_url = $3, extra_extensions = $4, public = $5, playlists = $6, storage = $7, timezone = $8 WHERE id = $1";
 
-    let timezone = channel
-        .timezone
-        .as_ref()
-        .map(|tz| tz.iana_name().ok_or("Expected an IANA channel time zone"))
-        .transpose()
-        .map_err(|err| ProcessError::Input(err.into()))?;
+    let timezone = timezone_name(&channel.timezone)?;
 
     let result = sqlx::query(QUERY)
         .bind(id)
@@ -78,11 +74,25 @@ pub async fn update_channel(
     Ok(result)
 }
 
+/// The IANA name a channel timezone is stored as.
+fn timezone_name(timezone: &Option<TimeZone>) -> Result<Option<String>, ProcessError> {
+    timezone
+        .as_ref()
+        .map(|tz| {
+            tz.iana_name()
+                .map(str::to_string)
+                .ok_or_else(|| ProcessError::Input("Expected an IANA channel time zone".into()))
+        })
+        .transpose()
+}
+
 pub async fn insert_channel<'e, E>(executor: E, channel: Channel) -> Result<Channel, ProcessError>
 where
     E: Executor<'e, Database = Sqlite>,
 {
-    const QUERY: &str = "INSERT INTO channels (name, preview_url, extra_extensions, public, playlists, storage) VALUES($1, $2, $3, $4, $5, $6) RETURNING *";
+    const QUERY: &str = "INSERT INTO channels (name, preview_url, extra_extensions, public, playlists, storage, timezone) VALUES($1, $2, $3, $4, $5, $6, $7) RETURNING *";
+
+    let timezone = timezone_name(&channel.timezone)?;
     let result = sqlx::query_as::<_, Channel>(QUERY)
         .bind(channel.name)
         .bind(channel.preview_url)
@@ -90,6 +100,7 @@ where
         .bind(channel.public)
         .bind(channel.playlists)
         .bind(channel.storage)
+        .bind(timezone)
         .fetch_one(executor)
         .await?;
 
@@ -197,6 +208,45 @@ mod tests {
     use sqlx::sqlite::SqlitePoolOptions;
 
     use super::*;
+
+    #[tokio::test]
+    async fn a_new_channel_keeps_the_timezone_it_was_created_with() {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+
+        handles::db_migrate(&pool).await.unwrap();
+
+        let created = create_channel_records(
+            &pool,
+            Channel {
+                name: "São Paulo".to_string(),
+                timezone: Some(TimeZone::get("America/Sao_Paulo").unwrap()),
+                ..Channel::default()
+            },
+        )
+        .await
+        .unwrap();
+        let stored: Option<String> =
+            sqlx::query_scalar("SELECT timezone FROM channels WHERE id = $1")
+                .bind(created.id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+
+        assert_eq!(stored.as_deref(), Some("America/Sao_Paulo"));
+        assert_eq!(
+            select_channel(&pool, &created.id)
+                .await
+                .unwrap()
+                .timezone
+                .and_then(|tz| tz.iana_name().map(str::to_string))
+                .as_deref(),
+            Some("America/Sao_Paulo")
+        );
+    }
 
     #[tokio::test]
     async fn channel_creation_rolls_back_all_records_on_failure() {
