@@ -31,10 +31,27 @@ function changeEncodingSource() {
 }
 const configStore = useConfig()
 const { t } = useI18n()
-const { outputModeLabel, encoderSettingLabel, encoderChoiceLabel } = useOutputLabels()
+const { outputModeLabel, encoderSettingLabel, encoderChoiceLabel, codecLabel } = useOutputLabels()
 const newProtocolOptionName = ref('')
 const newProtocolOptionValue = ref('')
 const newMuxerOptionName = ref('')
+
+/**
+ * ffplayout manages the HLS segments itself, so only these muxer options are
+ * accepted; the native packager takes fewer. Other outputs take any option
+ * of their FFmpeg muxer.
+ */
+const HLS_MUXER_KEYS = {
+    ffmpeg: ['hls_allow_cache', 'hls_base_url', 'hls_delete_threshold', 'hls_flags', 'hls_init_time'],
+    native: ['hls_delete_threshold', 'hls_flags'],
+} as const
+const hlsMuxerKeys = computed(() =>
+    output.value === 'hls'
+        ? HLS_MUXER_KEYS[hlsPackager.value === 'native' ? 'native' : 'ffmpeg'].filter(
+              (key) => !(key in editedOutput.value.muxer_options),
+          )
+        : undefined,
+)
 const newMuxerOptionValue = ref('')
 const hlsPackager = computed({
     get: () => editedOutput.value.muxer_options.ffplayout_packager ?? 'ffmpeg',
@@ -104,13 +121,6 @@ const codecOptions = computed<OutputCodecOptions>(() => {
         audio: hls.audio.filter((codec) => codec.codec_id === 'aac'),
     }
 })
-
-function codecLabel(codec: CodecOption): string {
-    const label = codec.display_name || codec.name
-    const details = codec.hardware ? `${codec.codec_id}, hardware` : codec.codec_id
-
-    return `${codec.name} - ${label} (${details})`
-}
 
 const videoSettings = computed(
     () => codecOptions.value.video.find((codec) => codec.name === editedOutput.value.video_codec)?.settings ?? [],
@@ -442,12 +452,18 @@ function updateHlsVariant(index: number, field: keyof HlsVariantRow, value: stri
             </label>
             <p class="text-sm">{{ t('config.encodingSourceHelp') }}</p>
         </fieldset>
+        <!-- A desktop output shows the program scaled to its window; the size is the window's. -->
         <fieldset v-if="!usesEncodingSource" class="fieldset">
-            <legend class="fieldset-legend">{{ t('config.outputFormat') }}</legend>
+            <legend class="fieldset-legend">
+                {{ t(output === 'desktop' ? 'config.desktopWindowSize' : 'config.outputFormat') }}
+            </legend>
             <label class="fieldset-label text-base-content">
                 <input v-model="editedOutput.inherit_resolution" type="checkbox" class="checkbox checkbox-sm" />
-                {{ t('config.outputInheritResolution') }}</label
+                {{ t(output === 'desktop' ? 'config.desktopWindowProgram' : 'config.outputInheritResolution') }}</label
             >
+            <p v-if="output === 'desktop'" class="fieldset-label whitespace-normal">
+                {{ t(editedOutput.desktop_fullscreen ? 'config.desktopSizeFullscreen' : 'config.desktopSizeHelp') }}
+            </p>
             <div v-if="!editedOutput.inherit_resolution" class="grid gap-3 sm:grid-cols-2">
                 <label class="fieldset">
                     <span class="fieldset-legend">{{ t('config.width') }}</span>
@@ -715,6 +731,7 @@ function updateHlsVariant(index: number, field: keyof HlsVariantRow, value: stri
                             type="text"
                             name="muxer_option_key"
                             class="input input-sm w-48"
+                            :readonly="output === 'hls'"
                             @change="renameMuxerOption(key, $event)"
                         />
                         <input
@@ -729,7 +746,18 @@ function updateHlsVariant(index: number, field: keyof HlsVariantRow, value: stri
                         </button>
                     </div>
                     <div class="flex flex-wrap items-center gap-2">
+                        <select
+                            v-if="hlsMuxerKeys"
+                            v-model="newMuxerOptionName"
+                            class="select select-sm w-48"
+                            :aria-label="t('config.muxerOptionName')"
+                            :disabled="!hlsMuxerKeys.length"
+                        >
+                            <option value="" disabled>{{ t('config.muxerOptionName') }}</option>
+                            <option v-for="key in hlsMuxerKeys" :key="key" :value="key">{{ key }}</option>
+                        </select>
                         <input
+                            v-else
                             v-model="newMuxerOptionName"
                             type="text"
                             class="input input-sm w-48"
@@ -754,6 +782,9 @@ function updateHlsVariant(index: number, field: keyof HlsVariantRow, value: stri
                             {{ t('config.addMuxerOption') }}
                         </button>
                     </div>
+                    <p v-if="output === 'hls'" class="fieldset-label whitespace-normal mt-1">
+                        {{ t(hlsPackager === 'native' ? 'config.hlsMuxerHelpNative' : 'config.hlsMuxerHelp') }}
+                    </p>
                 </fieldset>
 
                 <!-- The native HLS packager writes no custom container metadata yet. -->

@@ -89,6 +89,17 @@ const mediaInfo = useGraphicMetadata(
     () => sourcePath.value,
 )
 
+/**
+ * A size of its own starts at the size of the source, which is what the
+ * graphic has without one; even values between 2 and 8192, as the engine needs.
+ */
+function defaultSize(): [number, number] {
+    const [width, height] = sourceSize.value ?? canvas.value
+    const even = (value: number) => Math.min(8192, Math.max(2, Math.round(value / 2) * 2))
+
+    return [even(width), even(height)]
+}
+
 /** Only videos and animated images have frames of their own to repeat. */
 const staticSource = computed(() => mediaInfo.value != null && mediaInfo.value.source_duration == null)
 
@@ -499,9 +510,14 @@ function source(path: string) {
                                     type="checkbox"
                                     class="toggle toggle-sm"
                                     :checked="event.size != null"
-                                    @change="optional(index, 'size', checked($event), [...canvas])"
+                                    @change="optional(index, 'size', checked($event), defaultSize())"
                                 />{{ t('graphicsEditor.size') }}</label
                             >
+                            <span v-if="!event.size && sourceSize" class="text-xs text-base-content/70">
+                                {{
+                                    t('graphicsEditor.sizeFromSource', { width: sourceSize[0], height: sourceSize[1] })
+                                }}
+                            </span>
                             <div v-if="event.size" class="grid grid-cols-2 gap-2">
                                 <label v-for="axis in [0, 1]" :key="axis" class="fieldset"
                                     ><span>{{ t(axis ? 'graphicsEditor.height' : 'graphicsEditor.width') }}</span

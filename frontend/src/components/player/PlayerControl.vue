@@ -249,8 +249,18 @@ const navigationTitle = (label: string) => {
     if (playlistStore.ingestRuns) return t('control.navigationDisabledLive')
     if (playlistStore.paused) return t('control.navigationDisabledPaused')
 
+    if (label === 'control.next' && onLastClip.value) return t('control.lastClipHint')
+
     return t(label)
 }
+
+/** On the last clip of a playlist "next" has nowhere to go; the clip just plays on. */
+const onLastClip = computed(
+    () =>
+        !configStore.usesCalendar &&
+        playlistStore.playlist.length > 0 &&
+        playlistStore.currentIndex >= playlistStore.playlist.length - 1,
+)
 
 const library = useLibrary()
 
@@ -532,6 +542,8 @@ const controlPlayout = throttle(async (state: string) => {
                 indexStore.msgAlert('warning', t('control.navigationDisabledLive'), 3)
             } else if (result.reason === 'first_clip') {
                 indexStore.msgAlert('warning', t('control.firstClip'), 3)
+            } else if (state === 'next' && !result.operation) {
+                indexStore.msgAlert('warning', t('control.lastClipHint'), 3)
             }
         })
         .catch((e) => {

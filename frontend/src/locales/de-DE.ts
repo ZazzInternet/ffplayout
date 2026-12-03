@@ -187,6 +187,7 @@ export default {
         repeatNeedsDuration: 'Wiederholen braucht eine Dauer: ein Zyklus ist Einblenden, Dauer und Ausblenden.',
         staticSource: 'Ein Standbild hat keine eigenen Bilder zum Wiederholen.',
         advancedJson: 'Erweitert: JSON des Eintrags',
+        sizeFromSource: 'Ohne eigene Größe: Größe der Quelle, {width} × {height} px.',
     },
     fileBrowser: {
         title: 'Datei oder Ordner auswählen',
@@ -303,6 +304,7 @@ export default {
         syncOnlySchedule:
             'Nur ein Kalendereintrag hat eine Position nach der Uhr; Standard-Wiedergabeliste und Füller nicht.',
         syncSchedule: 'Zum Clip zurückkehren, den die Zeit des Eintrags vorgibt',
+        lastClipHint: 'Dies ist der letzte Clip der Wiedergabeliste: Es gibt keinen nächsten, er läuft bis zum Ende.',
     },
     player: {
         add: 'Hinzufügen',
@@ -665,8 +667,7 @@ export default {
         recordingEncode: 'Eigene Aufnahme-Kodierung',
         recordingSourceOutput: 'Quellausgabe',
         recordingSelectOutput: 'Ausgabe auswählen',
-        recordingWidth: 'Breite (0 = Programmbreite)',
-        recordingHeight: 'Höhe (0 = Programmhöhe)',
+        recordingProgramSize: 'Programmauflösung verwenden',
         recordingPath: 'Aufnahmepfad',
         recordingSegmentDuration: 'Segmentdauer (Sekunden)',
         recordingRetention: 'Aufbewahrung (Tage, 0 = unbegrenzt)',
@@ -898,6 +899,15 @@ export default {
         testMailNeedsSettings: 'Benötigt Server, Benutzer und Passwort.',
         testMailSent: 'Testmail an {recipient} gesendet.',
         testMailFailed: 'Testmail fehlgeschlagen: {error}',
+        hlsMuxerHelp:
+            'ffplayout verwaltet die Segmente, daher sind nur diese Optionen erlaubt. hls_flags erlaubt independent_segments, program_date_time und round_durations, mit + verbunden.',
+        hlsMuxerHelpNative: 'Der native Packager erlaubt hls_delete_threshold (ab 1) und hls_flags=program_date_time.',
+        desktopWindowSize: 'Fenstergröße',
+        desktopWindowProgram: 'Fenster so groß wie das Programm',
+        desktopSizeHelp: 'Das Bild ist immer das Programm, an das Fenster angepasst.',
+        desktopSizeFullscreen:
+            'Im Vollbild füllt das Fenster den Bildschirm; diese Größe gilt beim Verlassen des Vollbilds.',
+        codecHardware: 'Hardware',
     },
     audio: {
         title: 'Audio',

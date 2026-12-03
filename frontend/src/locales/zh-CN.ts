@@ -177,6 +177,7 @@ export default {
         repeatNeedsDuration: '重复需要时长：一个周期为淡入、时长和淡出。',
         staticSource: '静态图片没有可重复的帧。',
         advancedJson: '高级：条目的 JSON',
+        sizeFromSource: '未设置大小：使用来源大小 {width} × {height} px。',
     },
     fileBrowser: {
         title: '选择文件或文件夹',
@@ -289,6 +290,7 @@ export default {
         next: '跳到下一个片段',
         syncOnlySchedule: '只有日程有按时钟计算的位置；默认节目单和垫片没有。',
         syncSchedule: '回到日程时间对应的片段',
+        lastClipHint: '这是节目单的最后一个片段：没有下一个，它会播放到结束。',
     },
     player: {
         add: '添加',
@@ -641,8 +643,7 @@ export default {
         recordingEncode: '录制独立编码',
         recordingSourceOutput: '来源输出',
         recordingSelectOutput: '选择输出',
-        recordingWidth: '宽度（0 = 节目宽度）',
-        recordingHeight: '高度（0 = 节目高度）',
+        recordingProgramSize: '使用节目分辨率',
         recordingPath: '录制路径',
         recordingSegmentDuration: '分段时长（秒）',
         recordingRetention: '保留天数（0 = 不限）',
@@ -861,6 +862,14 @@ export default {
         testMailNeedsSettings: '需要服务器、用户名和密码。',
         testMailSent: '测试邮件已发送至 {recipient}。',
         testMailFailed: '测试邮件失败：{error}',
+        hlsMuxerHelp:
+            'ffplayout 自行管理分片，因此只接受这些选项。hls_flags 可用 independent_segments、program_date_time 和 round_durations，用 + 连接。',
+        hlsMuxerHelpNative: '原生打包器接受 hls_delete_threshold（1 或以上）和 hls_flags=program_date_time。',
+        desktopWindowSize: '窗口大小',
+        desktopWindowProgram: '窗口与节目同尺寸',
+        desktopSizeHelp: '画面始终是节目，按窗口缩放。',
+        desktopSizeFullscreen: '全屏时窗口占满屏幕；此大小在退出全屏后生效。',
+        codecHardware: '硬件',
     },
     audio: {
         title: '音频',

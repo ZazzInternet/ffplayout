@@ -15,6 +15,17 @@ const emit = defineEmits<{ save: []; discard: [] }>()
 
 const { t } = useI18n()
 
+/**
+ * Inside a form the button submits it, so the browser checks required
+ * fields first and the form saves; outside a form it asks to save.
+ */
+function saveOutsideForm(event: MouseEvent) {
+    if ((event.currentTarget as HTMLButtonElement).form) return
+
+    event.preventDefault()
+    emit('save')
+}
+
 function discard() {
     if (window.confirm(t('config.discardQuestion'))) emit('discard')
 }
@@ -47,11 +58,11 @@ function discard() {
             {{ t('config.discard') }}
         </button>
         <button
-            type="button"
+            type="submit"
             class="btn btn-sm"
             :class="dirty ? 'btn-warning' : 'btn-outline'"
             :disabled="!dirty || saving || disabled"
-            @click="emit('save')"
+            @click="saveOutsideForm"
         >
             <span v-if="saving" class="loading loading-spinner loading-xs" aria-hidden="true" />
             <i v-else class="bi-cloud-arrow-up-fill" aria-hidden="true" />

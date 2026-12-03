@@ -15,7 +15,7 @@ import { useAuth } from '@/stores/auth'
 import { useConfig } from '@/stores/config'
 
 const { t } = useI18n()
-const { outputModeLabel, encoderSettingLabel, encoderChoiceLabel } = useOutputLabels()
+const { outputModeLabel, encoderSettingLabel, encoderChoiceLabel, codecLabel } = useOutputLabels()
 const authStore = useAuth()
 const configStore = useConfig()
 
@@ -129,6 +129,17 @@ function eventValue(event: Event) {
 
 const isGlobalAdmin = computed(() => authStore.role === 'global_admin')
 
+/** 0 × 0 records at the program size; a size of its own needs both values. */
+const programSize = computed(() => !configStore.playout.recording.width && !configStore.playout.recording.height)
+
+function setProgramSize(useProgram: boolean) {
+    const recording = configStore.playout.recording
+    const program = configStore.playout.program ?? configStore.playout.output
+
+    recording.width = useProgram ? 0 : program.width
+    recording.height = useProgram ? 0 : program.height
+}
+
 const form = usePlayoutForm(['recording'], async (update) => {
     const id = configStore.channels[configStore.i]?.id
     const status = await authFetch<string>(`/api/control/${id}/process`, {
@@ -209,7 +220,7 @@ const form = usePlayoutForm(['recording'], async (update) => {
                             @change="setRecordingVideoCodec"
                         >
                             <option v-for="codec in videoCodecs" :key="codec.name" :value="codec.name">
-                                {{ codec.display_name }}
+                                {{ codecLabel(codec) }}
                             </option>
                         </select>
                     </label>
@@ -221,7 +232,7 @@ const form = usePlayoutForm(['recording'], async (update) => {
                             @change="setRecordingAudioCodec"
                         >
                             <option v-for="codec in audioCodecs" :key="codec.name" :value="codec.name">
-                                {{ codec.display_name }}
+                                {{ codecLabel(codec) }}
                             </option>
                         </select>
                     </label>
@@ -261,26 +272,40 @@ const form = usePlayoutForm(['recording'], async (update) => {
                             />
                         </label>
                     </template>
-                    <label class="fieldset">
-                        <span class="fieldset-legend">{{ t('config.recordingWidth') }}</span>
+                    <!-- The size is the program's, or both width and height of its own. -->
+                    <label class="fieldset-label text-sm text-base-content sm:col-span-2">
                         <input
-                            v-model.number="configStore.playout.recording.width"
-                            type="number"
-                            min="0"
-                            step="2"
-                            class="input input-sm w-full"
+                            :checked="programSize"
+                            type="checkbox"
+                            class="checkbox checkbox-sm"
+                            @change="setProgramSize(($event.target as HTMLInputElement).checked)"
                         />
+                        {{ t('config.recordingProgramSize') }}
                     </label>
-                    <label class="fieldset">
-                        <span class="fieldset-legend">{{ t('config.recordingHeight') }}</span>
-                        <input
-                            v-model.number="configStore.playout.recording.height"
-                            type="number"
-                            min="0"
-                            step="2"
-                            class="input input-sm w-full"
-                        />
-                    </label>
+                    <template v-if="!programSize">
+                        <label class="fieldset">
+                            <span class="fieldset-legend">{{ t('config.width') }}</span>
+                            <input
+                                v-model.number="configStore.playout.recording.width"
+                                type="number"
+                                min="2"
+                                step="2"
+                                required
+                                class="input input-sm w-full"
+                            />
+                        </label>
+                        <label class="fieldset">
+                            <span class="fieldset-legend">{{ t('config.height') }}</span>
+                            <input
+                                v-model.number="configStore.playout.recording.height"
+                                type="number"
+                                min="2"
+                                step="2"
+                                required
+                                class="input input-sm w-full"
+                            />
+                        </label>
+                    </template>
                     <label v-if="audioUsesBitrate" class="fieldset">
                         <span class="fieldset-legend">{{ t('config.audioBitrate') }}</span>
                         <input

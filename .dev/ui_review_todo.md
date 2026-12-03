@@ -46,7 +46,7 @@ fixed meaning (green = ok, amber = attention/unsaved, red = on air / danger).
 Base components (used by all later phases):
 - [x] Leave guard (`useUnsavedGuard`), destructive variant and verb labels in
       `GenericModal`, `InlineEdit`.
-- [ ] `UnsavedBar` component and a form field with a disabled-reason line
+- [x] `UnsavedBar` component and a form field with a disabled-reason line
       (phase 2, where the settings forms need them).
 
 Default playlist:
@@ -98,7 +98,7 @@ Generator and import:
 Player controls and table:
 - [x] "Sincronizar" only while a calendar entry is on air, titled
       "Voltar à posição do horário".
-- [ ] Tooltip for "Próximo" on the last clip.
+- [x] Tooltip for "Próximo" on the last clip (and a notice when it has nowhere to go).
 - [x] "Total" of the playlist on air; preview disabled for web/ingest rows.
 - [x] Column "Início" → "Posição"; main length = time on air (out − in).
 - [x] "Descartar" confirms.
@@ -140,15 +140,16 @@ Backend:
       normalisation, output correction); restart note on scope.
 - [x] Recording: fields hidden while off; "0 = resolução do programa";
       disabled source outputs marked; path for global admins only.
-- [ ] Recording, still open: both sizes or none.
+- [x] Recording: program size or both sizes of its own.
 - [x] Outputs: MoQ without muxer options and metadata; native HLS without
       metadata; second HLS output blocked with reason; "Variante da origem";
       disabled outputs collapsed; HLS settings before Advanced; remove asks;
       stream URL required; program format moved here; `tune` of older
       profiles shown as off and no longer filled in on open.
-- [ ] Outputs, still open: HLS muxer options as a list of allowed keys;
-      desktop size vs fullscreen (engine behaviour to confirm); friendly
-      codec names.
+- [x] Outputs: HLS muxer options as a list of allowed keys; desktop size
+      named as the window size (in fullscreen it applies when leaving it);
+      codec names such as "H.264 · libx264".
+- [x] Save bar submits the form, so required fields are checked first.
 - [x] Translations: "Infinit", "Detect Silence", "Shuffle", 10 advanced audio
       labels, HLS variant placeholders; "Lista de reprodução" vs "Playlist".
 
@@ -170,7 +171,7 @@ Playlist graphics:
 - [x] GIF/video repetition only for animated sources; cycle repeat needs a
       duration (reason shown); keep fields when changing the action;
       confirmations; JSON panel behind Advanced.
-- [ ] Still open: size defaults to the source size.
+- [x] Size starts at the source size; without one the source size is shown.
 
 Logo:
 - [x] Missing file warned at the source field; fields collapsed while off;

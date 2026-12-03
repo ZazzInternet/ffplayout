@@ -188,6 +188,7 @@ export default {
         repeatNeedsDuration: 'Repetir precisa de uma duração: um ciclo é entrada, duração e saída.',
         staticSource: 'Uma imagem estática não tem quadros próprios para repetir.',
         advancedJson: 'Avançado: JSON do item',
+        sizeFromSource: 'Sem tamanho próprio: tamanho da fonte, {width} × {height} px.',
     },
     fileBrowser: {
         title: 'Selecionar arquivo ou pasta',
@@ -303,6 +304,7 @@ export default {
         next: 'Ir para o próximo Clipe',
         syncOnlySchedule: 'Só um agendamento tem posição pelo relógio; a playlist padrão e o filler não têm.',
         syncSchedule: 'Voltar ao clipe que o horário do agendamento pede',
+        lastClipHint: 'Este é o último clipe da playlist: não há próximo, ele toca até o fim.',
     },
     player: {
         add: 'Adicionar',
@@ -661,8 +663,7 @@ export default {
         recordingEncode: 'Codificação dedicada para gravação',
         recordingSourceOutput: 'Saída de origem',
         recordingSelectOutput: 'Selecionar saída',
-        recordingWidth: 'Largura (0 = largura do programa)',
-        recordingHeight: 'Altura (0 = altura do programa)',
+        recordingProgramSize: 'Usar a resolução do programa',
         recordingPath: 'Caminho da gravação',
         recordingSegmentDuration: 'Duração do segmento (segundos)',
         recordingRetention: 'Retenção (dias, 0 = ilimitada)',
@@ -894,6 +895,15 @@ export default {
         testMailNeedsSettings: 'Precisa de servidor, usuário e senha.',
         testMailSent: 'E-mail de teste enviado para {recipient}.',
         testMailFailed: 'Falha no e-mail de teste: {error}',
+        hlsMuxerHelp:
+            'O ffplayout gerencia os segmentos, então só estas opções são aceitas. hls_flags aceita independent_segments, program_date_time e round_durations, unidos com +.',
+        hlsMuxerHelpNative:
+            'O empacotador nativo aceita hls_delete_threshold (1 ou mais) e hls_flags=program_date_time.',
+        desktopWindowSize: 'Tamanho da janela',
+        desktopWindowProgram: 'Janela do tamanho do programa',
+        desktopSizeHelp: 'A imagem é sempre a do programa, ajustada à janela.',
+        desktopSizeFullscreen: 'Em tela cheia a janela ocupa a tela; este tamanho vale ao sair da tela cheia.',
+        codecHardware: 'hardware',
     },
     audio: {
         title: 'Áudio',
