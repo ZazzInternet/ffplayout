@@ -185,6 +185,7 @@ export default {
         repeatNeedsDuration: 'Repeating needs a duration: a cycle is fade in, duration and fade out.',
         staticSource: 'A still image has no frames of its own to repeat.',
         advancedJson: 'Advanced: JSON of the item',
+        sizeFromSource: 'Without a size of its own: source size, {width} × {height} px.',
     },
     fileBrowser: {
         title: 'Select a file or folder',
@@ -301,6 +302,7 @@ export default {
         syncOnlySchedule:
             'Only a scheduled entry has a position by the clock; the default playlist and the filler have none.',
         syncSchedule: 'Return to the clip the time of the entry asks for',
+        lastClipHint: 'This is the last clip of the playlist: there is no next one, it plays to its end.',
     },
     player: {
         add: 'Add',
@@ -654,8 +656,7 @@ export default {
         recordingEncode: 'Dedicated recording encode',
         recordingSourceOutput: 'Source output',
         recordingSelectOutput: 'Select output',
-        recordingWidth: 'Width (0 = program width)',
-        recordingHeight: 'Height (0 = program height)',
+        recordingProgramSize: 'Use the program resolution',
         recordingPath: 'Recording path',
         recordingSegmentDuration: 'Segment duration (seconds)',
         recordingRetention: 'Retention (days, 0 = unlimited)',
@@ -888,6 +889,15 @@ export default {
         testMailNeedsSettings: 'Needs a server, a user and a password.',
         testMailSent: 'Test mail sent to {recipient}.',
         testMailFailed: 'Test mail failed: {error}',
+        hlsMuxerHelp:
+            'ffplayout manages the segments, so only these options are accepted. hls_flags takes independent_segments, program_date_time and round_durations, joined with +.',
+        hlsMuxerHelpNative:
+            'The native packager takes hls_delete_threshold (1 or more) and hls_flags=program_date_time.',
+        desktopWindowSize: 'Window size',
+        desktopWindowProgram: 'Window as large as the program',
+        desktopSizeHelp: 'The picture is always the program, scaled to the window.',
+        desktopSizeFullscreen: 'In fullscreen the window fills the screen; this size applies when leaving fullscreen.',
+        codecHardware: 'hardware',
     },
     audio: {
         title: 'Audio',

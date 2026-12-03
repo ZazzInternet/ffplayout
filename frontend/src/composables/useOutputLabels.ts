@@ -15,6 +15,36 @@ const settingLabels: Record<string, string> = {
     'Row multithreading': 'rowMultithreading',
 }
 
+/** Common names of the formats, instead of FFmpeg's long descriptions. */
+const formatNames: Record<string, string> = {
+    h264: 'H.264',
+    hevc: 'H.265 / HEVC',
+    av1: 'AV1',
+    vp8: 'VP8',
+    vp9: 'VP9',
+    mpeg2video: 'MPEG-2',
+    mpeg4: 'MPEG-4',
+    aac: 'AAC',
+    opus: 'Opus',
+    mp3: 'MP3',
+    mp2: 'MP2',
+    ac3: 'AC-3',
+    eac3: 'E-AC-3',
+    flac: 'FLAC',
+    vorbis: 'Vorbis',
+    pcm_s16le: 'PCM',
+}
+
+/** Who makes the hardware encoder, read from FFmpeg's name suffix. */
+const hardwareVendors: [RegExp, string][] = [
+    [/_nvenc$/, 'NVIDIA'],
+    [/_qsv$/, 'Intel Quick Sync'],
+    [/_vaapi$/, 'VA-API'],
+    [/_amf$/, 'AMD'],
+    [/_videotoolbox$/, 'Apple'],
+    [/_v4l2m2m$/, 'V4L2'],
+]
+
 const choiceLabels: Record<string, string> = {
     'Good quality': 'goodQuality',
     Realtime: 'realtime',
@@ -55,5 +85,16 @@ export function useOutputLabels() {
         return key ? t(`config.encoderChoices.${key}`) : choice.label
     }
 
-    return { outputModeLabel, outputStatusLabel, encoderSettingLabel, encoderChoiceLabel }
+    /** For example "H.264 · libx264" or "H.265 / HEVC · NVIDIA, hardware (hevc_nvenc)". */
+    function codecLabel(codec: CodecOption) {
+        const format = formatNames[codec.codec_id] ?? codec.codec_id.toUpperCase()
+
+        if (!codec.hardware) return `${format} · ${codec.name}`
+
+        const vendor = hardwareVendors.find(([pattern]) => pattern.test(codec.name))?.[1]
+
+        return `${format} · ${vendor ? `${vendor}, ` : ''}${t('config.codecHardware')} (${codec.name})`
+    }
+
+    return { outputModeLabel, outputStatusLabel, encoderSettingLabel, encoderChoiceLabel, codecLabel }
 }

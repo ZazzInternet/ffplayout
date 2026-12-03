@@ -188,6 +188,7 @@ export default {
         repeatNeedsDuration: 'Для повтора нужна длительность: цикл — появление, длительность и исчезновение.',
         staticSource: 'У статичного изображения нет кадров для повтора.',
         advancedJson: 'Дополнительно: JSON элемента',
+        sizeFromSource: 'Без своего размера: размер источника, {width} × {height} px.',
     },
     fileBrowser: {
         title: 'Выбрать файл или папку',
@@ -303,6 +304,7 @@ export default {
         syncOnlySchedule:
             'Позиция по часам есть только у записи календаря; у плейлиста по умолчанию и заполнителя её нет.',
         syncSchedule: 'Вернуться к клипу, положенному по времени записи',
+        lastClipHint: 'Это последний клип плейлиста: следующего нет, он играет до конца.',
     },
     player: {
         add: 'Добавить',
@@ -663,8 +665,7 @@ export default {
         recordingEncode: 'Отдельное кодирование записи',
         recordingSourceOutput: 'Исходный выход',
         recordingSelectOutput: 'Выберите выход',
-        recordingWidth: 'Ширина (0 = ширина программы)',
-        recordingHeight: 'Высота (0 = высота программы)',
+        recordingProgramSize: 'Использовать разрешение программы',
         recordingPath: 'Путь записи',
         recordingSegmentDuration: 'Длительность сегмента (секунды)',
         recordingRetention: 'Хранение (дни, 0 = без ограничений)',
@@ -898,6 +899,15 @@ export default {
         testMailNeedsSettings: 'Нужны сервер, пользователь и пароль.',
         testMailSent: 'Тестовое письмо отправлено на {recipient}.',
         testMailFailed: 'Ошибка тестового письма: {error}',
+        hlsMuxerHelp:
+            'ffplayout сам управляет сегментами, поэтому допустимы только эти параметры. hls_flags принимает independent_segments, program_date_time и round_durations через +.',
+        hlsMuxerHelpNative: 'Встроенный упаковщик принимает hls_delete_threshold (от 1) и hls_flags=program_date_time.',
+        desktopWindowSize: 'Размер окна',
+        desktopWindowProgram: 'Окно размером с программу',
+        desktopSizeHelp: 'Изображение — всегда программа, масштабированная под окно.',
+        desktopSizeFullscreen:
+            'В полноэкранном режиме окно занимает экран; этот размер применяется при выходе из него.',
+        codecHardware: 'аппаратный',
     },
     audio: {
         title: 'Аудио',
