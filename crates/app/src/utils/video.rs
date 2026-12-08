@@ -1,0 +1,746 @@
+//! The video generator: files of a project and the render that turns a
+//! project into a media file of its channel.
+
+use std::{
+    collections::HashMap,
+    env, io,
+    os::unix::fs::DirBuilderExt,
+    path::{Path, PathBuf},
+    process::Stdio,
+    sync::{LazyLock, Mutex as StdMutex, PoisonError},
+    time::Duration,
+};
+
+use base64::{Engine, engine::general_purpose::STANDARD};
+use ff_engine::{
+    Slide, SlideMotion, SlideText, SlideTextPosition, SlideTextSize, SlideTransition,
+    SlideshowAudio, SlideshowCommand, SlideshowSpec, available_font_families,
+    slideshow_progress_seconds,
+};
+use log::*;
+use sanitize_filename::sanitize;
+use serde::{Deserialize, Serialize};
+use sqlx::SqlitePool;
+use tokio::{
+    fs,
+    io::{AsyncBufReadExt, AsyncReadExt, BufReader},
+    process::Command,
+    time::timeout,
+};
+use uuid::Uuid;
+
+use crate::{
+    db::{
+        handles,
+        models::{
+            SceneMotion, SceneTextPosition, SceneTextSize, SceneTransition, VIDEO_FOLDER,
+            VideoProject,
+        },
+    },
+    file::norm_abs_path,
+    player::{
+        output::web_geometry,
+        utils::{file_extension, probe_media},
+    },
+    utils::{ai::ChatImage, config::PlayoutConfig, errors::ServiceError, find_program},
+};
+
+pub const IMAGE_EXTENSIONS: [&str; 4] = ["jpg", "jpeg", "png", "webp"];
+pub const AUDIO_EXTENSIONS: [&str; 6] = ["mp3", "wav", "m4a", "aac", "ogg", "flac"];
+const MAX_IMAGE_BYTES: usize = 25 * 1024 * 1024;
+const MAX_AUDIO_BYTES: usize = 60 * 1024 * 1024;
+/// Largest request that brings a picture or an audio file of a project.
+pub const MAX_ASSET_REQUEST_SIZE: usize = MAX_AUDIO_BYTES + 1024 * 1024;
+
+/// Longest side of a picture as a model sees it. Enough to read the text of
+/// an advertisement, small enough to keep a request cheap.
+const MODEL_PICTURE_SIZE: u32 = 1024;
+const PICTURE_TIMEOUT: Duration = Duration::from_secs(30);
+/// A render that takes longer than this hangs and is stopped.
+const RENDER_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+const TRANSITION_SECONDS: f64 = 0.6;
+const PREFERRED_FONT: &str = "DejaVu Sans";
+const MAX_RENDER_ERROR_LENGTH: usize = 600;
+
+/// What a file is used for in a project.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AssetKind {
+    Image,
+    Voice,
+    Music,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RenderState {
+    #[default]
+    Idle,
+    Rendering,
+    Done,
+    Failed,
+}
+
+/// Where the render of a project stands.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct RenderStatus {
+    pub state: RenderState,
+    /// Share of the video that is finished, from 0.0 to 1.0.
+    pub progress: f64,
+    /// Why the last render failed.
+    pub error: String,
+}
+
+/// Renders by channel and project. A status stays until the next render of
+/// its project, so a finished or failed render can still be shown.
+static RENDERS: LazyLock<StdMutex<HashMap<(i32, i32), RenderStatus>>> =
+    LazyLock::new(|| StdMutex::new(HashMap::new()));
+
+/// Picture and sound format of a channel, which its videos are rendered in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RenderFormat {
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub loudness_target_lufs: f64,
+    pub true_peak_ceiling_dbtp: f64,
+}
+
+impl RenderFormat {
+    pub fn of_channel(config: &PlayoutConfig) -> Self {
+        let geometry = web_geometry(config);
+
+        Self {
+            width: geometry.width,
+            height: geometry.height,
+            fps: geometry.fps,
+            // The limits are those of the loudness filter of FFmpeg.
+            loudness_target_lufs: config.audio.loudness_target_lufs.clamp(-70.0, -5.0),
+            true_peak_ceiling_dbtp: config
+                .audio
+                .loudness_true_peak_ceiling_dbtp
+                .clamp(-9.0, 0.0),
+        }
+    }
+}
+
+/// Folder of the pictures and audio of a project, below the storage.
+pub fn project_folder(project_id: i32) -> String {
+    format!("{VIDEO_FOLDER}/projects/{project_id}")
+}
+
+/// Resolves a path below the storage to an existing file.
+pub fn stored_file(root: &Path, relative: &str) -> Result<PathBuf, ServiceError> {
+    let (path, _, _) = norm_abs_path(root, relative)?;
+
+    if !path.is_file() {
+        return Err(ServiceError::BadRequest(format!(
+            "file not found: {relative}"
+        )));
+    }
+
+    Ok(path)
+}
+
+/// Stores a picture or an audio file of a project and returns its path below
+/// the storage. A file that FFmpeg cannot read is refused.
+pub async fn store_asset(
+    root: &Path,
+    project_id: i32,
+    kind: AssetKind,
+    file_name: &str,
+    content: &[u8],
+) -> Result<String, ServiceError> {
+    let (extensions, limit): (&[&str], usize) = match kind {
+        AssetKind::Image => (&IMAGE_EXTENSIONS, MAX_IMAGE_BYTES),
+        AssetKind::Voice | AssetKind::Music => (&AUDIO_EXTENSIONS, MAX_AUDIO_BYTES),
+    };
+    let clean_name = sanitize(file_name);
+    let extension = file_extension(Path::new(&clean_name))
+        .map(str::to_lowercase)
+        .filter(|extension| extensions.contains(&extension.as_str()))
+        .ok_or_else(|| {
+            ServiceError::BadRequest(format!(
+                "this file type is not supported; use {}",
+                extensions.join(", ")
+            ))
+        })?;
+
+    if content.is_empty() || content.len() > limit {
+        return Err(ServiceError::BadRequest(format!(
+            "the file must not be empty or larger than {} MB",
+            limit / (1024 * 1024)
+        )));
+    }
+
+    let folder = project_folder(project_id);
+    let (directory, _, _) = norm_abs_path(root, &folder)?;
+
+    fs::create_dir_all(&directory).await?;
+
+    let stem = Path::new(&clean_name)
+        .file_stem()
+        // A leading dot would hide the file from the media browser.
+        .map(|stem| stem.to_string_lossy().trim_start_matches('.').to_string())
+        .filter(|stem| !stem.is_empty())
+        .unwrap_or_else(|| "file".to_string());
+    let mut name = format!("{stem}.{extension}");
+    let mut copy = 1;
+
+    while fs::try_exists(directory.join(&name)).await? {
+        copy += 1;
+        name = format!("{stem}-{copy}.{extension}");
+    }
+
+    let path = directory.join(&name);
+
+    fs::write(&path, content).await?;
+
+    if !is_readable(&path, kind).await {
+        let _ = fs::remove_file(&path).await;
+
+        return Err(ServiceError::BadRequest(
+            "the file could not be read; it may be damaged".to_string(),
+        ));
+    }
+
+    Ok(format!("{folder}/{name}"))
+}
+
+/// Whether a stored file really is what its name says: a picture with a size
+/// or audio with a sample rate. The name alone proves nothing.
+async fn is_readable(path: &Path, kind: AssetKind) -> bool {
+    let Ok(probe) = probe_media(path).await else {
+        return false;
+    };
+
+    match kind {
+        AssetKind::Image => probe.video.iter().any(|stream| {
+            stream.width.is_some_and(|width| width > 0)
+                && stream.height.is_some_and(|height| height > 0)
+        }),
+        AssetKind::Voice | AssetKind::Music => probe
+            .audio
+            .iter()
+            .any(|stream| stream.sample_rate.is_some_and(|rate| rate > 0)),
+    }
+}
+
+/// Removes the pictures and audio of a project. Its rendered video stays: it
+/// is a media file of the channel and may be in use by playlists.
+pub async fn remove_project_files(root: &Path, project_id: i32) -> Result<(), ServiceError> {
+    let (directory, _, _) = norm_abs_path(root, &project_folder(project_id))?;
+
+    match fs::remove_dir_all(&directory).await {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Length of a media file in seconds.
+pub async fn media_seconds(path: &Path) -> Option<f64> {
+    probe_media(path).await.ok()?.format.duration
+}
+
+fn ffmpeg_program() -> Result<PathBuf, ServiceError> {
+    find_program("ffmpeg").ok_or_else(|| {
+        ServiceError::ServiceUnavailable("ffmpeg was not found on this server".to_string())
+    })
+}
+
+/// Prepares the pictures of a project for a model: small JPEG copies.
+pub async fn pictures_for_model(
+    root: &Path,
+    images: &[String],
+) -> Result<Vec<ChatImage>, ServiceError> {
+    let ffmpeg = ffmpeg_program()?;
+    let mut pictures = Vec::with_capacity(images.len());
+
+    for image in images {
+        let path = stored_file(root, image)?;
+        let scale = format!(
+            "scale='min({MODEL_PICTURE_SIZE},iw)':'min({MODEL_PICTURE_SIZE},ih)'\
+             :force_original_aspect_ratio=decrease"
+        );
+        let run = Command::new(&ffmpeg)
+            .args(["-hide_banner", "-nostdin", "-loglevel", "error", "-i"])
+            .arg(&path)
+            .args(["-vf", &scale, "-frames:v", "1", "-q:v", "5"])
+            .args(["-f", "image2pipe", "-c:v", "mjpeg", "pipe:1"])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .output();
+        let output = timeout(PICTURE_TIMEOUT, run)
+            .await
+            .map_err(|_| ServiceError::BadRequest(format!("reading {image} took too long")))??;
+
+        if !output.status.success() || output.stdout.is_empty() {
+            return Err(ServiceError::BadRequest(format!(
+                "the picture could not be read: {image}"
+            )));
+        }
+
+        pictures.push(ChatImage {
+            media_type: "image/jpeg".to_string(),
+            data: STANDARD.encode(&output.stdout),
+        });
+    }
+
+    Ok(pictures)
+}
+
+pub fn render_status(channel_id: i32, project_id: i32) -> RenderStatus {
+    RENDERS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(&(channel_id, project_id))
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn set_render_status(channel_id: i32, project_id: i32, status: RenderStatus) {
+    RENDERS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert((channel_id, project_id), status);
+}
+
+/// Marks the project as rendering unless its channel already renders a video.
+/// One render at a time leaves the processor to the channel that is on air.
+fn claim_render(channel_id: i32, project_id: i32) -> Result<(), ServiceError> {
+    let mut renders = RENDERS.lock().unwrap_or_else(PoisonError::into_inner);
+    let busy = renders.iter().any(|((channel, _), status)| {
+        *channel == channel_id && status.state == RenderState::Rendering
+    });
+
+    if busy {
+        return Err(ServiceError::Conflict(
+            "this channel is already rendering a video; wait for it to finish".to_string(),
+        ));
+    }
+
+    renders.insert(
+        (channel_id, project_id),
+        RenderStatus {
+            state: RenderState::Rendering,
+            ..RenderStatus::default()
+        },
+    );
+
+    Ok(())
+}
+
+fn font_family() -> String {
+    let families = available_font_families();
+
+    if families.iter().any(|family| family == PREFERRED_FONT) {
+        return PREFERRED_FONT.to_string();
+    }
+
+    families
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| "Sans".to_string())
+}
+
+/// Describes the video of a project for the engine. Every file the project
+/// names must exist below the storage.
+pub fn slideshow_spec(
+    project: &VideoProject,
+    root: &Path,
+    format: RenderFormat,
+    output: PathBuf,
+) -> Result<SlideshowSpec, ServiceError> {
+    if project.scenes.is_empty() {
+        return Err(ServiceError::BadRequest(
+            "the video has no scenes yet".to_string(),
+        ));
+    }
+
+    let mut slides = Vec::with_capacity(project.scenes.len());
+
+    for scene in project.scenes.iter() {
+        let text = scene.text.trim();
+        let color = scene.color().unwrap_or((255, 255, 255));
+
+        slides.push(Slide {
+            image: stored_file(root, &scene.image)?,
+            seconds: scene.seconds,
+            motion: match scene.motion {
+                SceneMotion::None => SlideMotion::None,
+                SceneMotion::ZoomIn => SlideMotion::ZoomIn,
+                SceneMotion::ZoomOut => SlideMotion::ZoomOut,
+                SceneMotion::PanLeft => SlideMotion::PanLeft,
+                SceneMotion::PanRight => SlideMotion::PanRight,
+            },
+            transition: match scene.transition {
+                SceneTransition::Cut => SlideTransition::Cut,
+                SceneTransition::Fade => SlideTransition::Fade,
+                SceneTransition::Slide => SlideTransition::Slide,
+                SceneTransition::Wipe => SlideTransition::Wipe,
+                SceneTransition::Zoom => SlideTransition::Zoom,
+            },
+            text: (!text.is_empty()).then(|| SlideText {
+                content: text.to_string(),
+                position: match scene.text_position {
+                    SceneTextPosition::Top => SlideTextPosition::Top,
+                    SceneTextPosition::Center => SlideTextPosition::Center,
+                    SceneTextPosition::Bottom => SlideTextPosition::Bottom,
+                },
+                size: match scene.text_size {
+                    SceneTextSize::Small => SlideTextSize::Small,
+                    SceneTextSize::Medium => SlideTextSize::Medium,
+                    SceneTextSize::Large => SlideTextSize::Large,
+                },
+                color,
+                boxed: scene.text_boxed,
+            }),
+        });
+    }
+
+    let audio_file = |relative: &str| -> Result<Option<PathBuf>, ServiceError> {
+        if relative.is_empty() {
+            return Ok(None);
+        }
+
+        stored_file(root, relative).map(Some)
+    };
+
+    Ok(SlideshowSpec {
+        width: format.width,
+        height: format.height,
+        fps: format.fps,
+        slides,
+        transition_seconds: TRANSITION_SECONDS,
+        audio: SlideshowAudio {
+            voice: audio_file(&project.audio.voice_file)?,
+            music: audio_file(&project.audio.music)?,
+            music_volume: project.audio.music_volume,
+        },
+        font_family: font_family(),
+        loudness_target_lufs: Some(format.loudness_target_lufs),
+        true_peak_ceiling_dbtp: format.true_peak_ceiling_dbtp,
+        output,
+    })
+}
+
+/// Path of the rendered video of a project below the storage. Two projects
+/// with the same name do not share a file.
+async fn output_path(pool: &SqlitePool, project: &VideoProject) -> Result<String, ServiceError> {
+    let name = sanitize(project.name.trim());
+    let name = if name.is_empty() { "video" } else { &name };
+    let path = format!("{VIDEO_FOLDER}/{name}.mp4");
+    let taken = handles::select_video_projects(pool, project.channel_id)
+        .await?
+        .iter()
+        .any(|other| other.id != project.id && other.output == path);
+
+    if taken {
+        return Ok(format!("{VIDEO_FOLDER}/{name}-{}.mp4", project.id));
+    }
+
+    Ok(path)
+}
+
+/// Starts rendering a project in the background. `render_status` tells how
+/// far it is; the finished file is stored as the output of the project.
+pub async fn start_render(
+    pool: SqlitePool,
+    root: PathBuf,
+    format: RenderFormat,
+    project: VideoProject,
+) -> Result<(), ServiceError> {
+    let ffmpeg = ffmpeg_program()?;
+    let relative_output = output_path(&pool, &project).await?;
+    let (output, _, _) = norm_abs_path(&root, &relative_output)?;
+    // The video is written beside its final place and moved there when it is
+    // complete, so a playout never reads a half-written file and a video that
+    // is on air is replaced in one step.
+    let unfinished = output.with_extension(format!("{}.part", Uuid::new_v4().simple()));
+    let work_dir = env::temp_dir().join(format!("ffplayout-video-{}", Uuid::new_v4().simple()));
+    let spec = slideshow_spec(&project, &root, format, unfinished.clone())?;
+    let command = spec
+        .command(&work_dir)
+        .map_err(|error| ServiceError::BadRequest(error.to_string()))?;
+    let (channel_id, project_id) = (project.channel_id, project.id);
+
+    claim_render(channel_id, project_id)?;
+
+    tokio::spawn(async move {
+        let result = render(&ffmpeg, &command, &work_dir, &unfinished, |progress| {
+            set_render_status(
+                channel_id,
+                project_id,
+                RenderStatus {
+                    state: RenderState::Rendering,
+                    progress,
+                    error: String::new(),
+                },
+            );
+        })
+        .await;
+        let result = match result {
+            Ok(()) => publish(&pool, &project, &unfinished, &output, &relative_output).await,
+            Err(error) => Err(error),
+        };
+
+        let _ = fs::remove_dir_all(&work_dir).await;
+        let _ = fs::remove_file(&unfinished).await;
+
+        let status = match result {
+            Ok(()) => RenderStatus {
+                state: RenderState::Done,
+                progress: 1.0,
+                error: String::new(),
+            },
+            Err(error) => {
+                error!(
+                    "Rendering video project {project_id} of channel {channel_id} failed: {error}"
+                );
+
+                RenderStatus {
+                    state: RenderState::Failed,
+                    progress: 0.0,
+                    error,
+                }
+            }
+        };
+
+        set_render_status(channel_id, project_id, status);
+    });
+
+    Ok(())
+}
+
+/// Moves a finished render to its place and stores it with the project.
+async fn publish(
+    pool: &SqlitePool,
+    project: &VideoProject,
+    unfinished: &Path,
+    output: &Path,
+    relative_output: &str,
+) -> Result<(), String> {
+    fs::rename(unfinished, output)
+        .await
+        .map_err(|error| format!("the video could not be stored: {error}"))?;
+    handles::update_video_project_output(pool, project.channel_id, project.id, relative_output)
+        .await
+        .map_err(|error| error.to_string())?;
+
+    Ok(())
+}
+
+/// Runs FFmpeg and reports the share of the video that is finished.
+async fn render(
+    ffmpeg: &Path,
+    command: &SlideshowCommand,
+    work_dir: &Path,
+    unfinished: &Path,
+    on_progress: impl Fn(f64),
+) -> Result<(), String> {
+    // The texts of a video may be confidential until it is published.
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(work_dir)
+        .map_err(|error| format!("no working folder: {error}"))?;
+
+    for (path, content) in &command.text_files {
+        fs::write(path, content)
+            .await
+            .map_err(|error| format!("no working file: {error}"))?;
+    }
+
+    if let Some(directory) = unfinished.parent() {
+        fs::create_dir_all(directory)
+            .await
+            .map_err(|error| format!("the video folder could not be created: {error}"))?;
+    }
+
+    // A lower priority keeps the processor free for the channels on air.
+    let mut process = match find_program("nice") {
+        Some(nice) => {
+            let mut process = Command::new(nice);
+
+            process.args(["-n", "10"]).arg(ffmpeg);
+
+            process
+        }
+        None => Command::new(ffmpeg),
+    };
+    let mut child = process
+        .args(&command.args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|error| format!("ffmpeg could not be started: {error}"))?;
+    let stdout = child.stdout.take().ok_or("ffmpeg has no output")?;
+    let mut stderr = child.stderr.take().ok_or("ffmpeg has no error output")?;
+    let errors = tokio::spawn(async move {
+        let mut text = String::new();
+        let _ = stderr.read_to_string(&mut text).await;
+
+        text
+    });
+    let seconds = command.seconds;
+    let run = async {
+        let mut lines = BufReader::new(stdout).lines();
+
+        while let Ok(Some(line)) = lines.next_line().await {
+            if let Some(finished) = slideshow_progress_seconds(&line) {
+                on_progress((finished / seconds).clamp(0.0, 0.99));
+            }
+        }
+
+        child.wait().await
+    };
+    let status = timeout(RENDER_TIMEOUT, run)
+        .await
+        .map_err(|_| "rendering took too long and was stopped".to_string())?
+        .map_err(|error| format!("ffmpeg stopped unexpectedly: {error}"))?;
+
+    if status.success() {
+        return Ok(());
+    }
+
+    let errors = errors.await.unwrap_or_default();
+    let tail: String = errors
+        .trim()
+        .chars()
+        .rev()
+        .take(MAX_RENDER_ERROR_LENGTH)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+
+    Err(format!("ffmpeg could not render the video: {tail}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use sqlx::types::Json;
+
+    use super::*;
+    use crate::db::models::{VideoAudio, VideoScene};
+
+    fn storage() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests_assets/storage")
+    }
+
+    fn format() -> RenderFormat {
+        RenderFormat {
+            width: 320,
+            height: 180,
+            fps: 25,
+            loudness_target_lufs: -23.0,
+            true_peak_ceiling_dbtp: -2.0,
+        }
+    }
+
+    fn project() -> VideoProject {
+        VideoProject {
+            id: 7,
+            name: "Promoção".to_string(),
+            seconds: 6.0,
+            scenes: Json(vec![VideoScene {
+                image: "media_images/lower-third.png".to_string(),
+                seconds: 6.0,
+                text: " R$ 79,90 ".to_string(),
+                text_color: "#ffdc00".to_string(),
+                ..VideoScene::default()
+            }]),
+            ..VideoProject::default()
+        }
+    }
+
+    #[test]
+    fn project_becomes_a_slideshow_in_the_format_of_the_channel() {
+        let spec = slideshow_spec(&project(), &storage(), format(), "/tmp/out.mp4".into()).unwrap();
+        let text = spec.slides[0].text.as_ref().unwrap();
+
+        assert_eq!((spec.width, spec.height, spec.fps), (320, 180, 25));
+        assert_eq!(spec.loudness_target_lufs, Some(-23.0));
+        assert_eq!(text.content, "R$ 79,90");
+        assert_eq!(text.color, (255, 220, 0));
+        assert!(
+            spec.slides[0]
+                .image
+                .ends_with("media_images/lower-third.png")
+        );
+        assert!(spec.audio.voice.is_none());
+    }
+
+    #[test]
+    fn missing_files_and_empty_projects_are_reported() {
+        let mut missing = project();
+
+        missing.scenes[0].image = "media_images/none.png".to_string();
+
+        assert!(slideshow_spec(&missing, &storage(), format(), "/tmp/out.mp4".into()).is_err());
+
+        let mut no_music = project();
+
+        no_music.audio = Json(VideoAudio {
+            music: "none.mp3".to_string(),
+            ..VideoAudio::default()
+        });
+
+        assert!(slideshow_spec(&no_music, &storage(), format(), "/tmp/out.mp4".into()).is_err());
+
+        let mut empty = project();
+
+        empty.scenes.clear();
+
+        assert!(slideshow_spec(&empty, &storage(), format(), "/tmp/out.mp4".into()).is_err());
+    }
+
+    #[test]
+    fn a_channel_renders_one_video_at_a_time() {
+        // Channel ids no other test uses keep this test independent.
+        claim_render(9_001, 1).unwrap();
+
+        assert!(claim_render(9_001, 2).is_err());
+        assert!(claim_render(9_002, 1).is_ok());
+        assert_eq!(render_status(9_001, 1).state, RenderState::Rendering);
+        assert_eq!(render_status(9_001, 2).state, RenderState::Idle);
+
+        set_render_status(9_001, 1, RenderStatus::default());
+
+        assert!(claim_render(9_001, 2).is_ok());
+    }
+
+    #[tokio::test]
+    async fn unsupported_and_unreadable_files_are_refused() {
+        let root = env::temp_dir().join(format!("ffplayout-video-assets-{}", Uuid::new_v4()));
+
+        fs::create_dir_all(&root).await.unwrap();
+
+        let wrong_type = store_asset(&root, 1, AssetKind::Image, "notes.txt", b"hello").await;
+        let not_a_picture = store_asset(&root, 1, AssetKind::Image, "art.png", b"hello").await;
+        let picture = fs::read(storage().join("media_images/lower-third.png"))
+            .await
+            .unwrap();
+        let first = store_asset(&root, 1, AssetKind::Image, "../My Art.PNG", &picture)
+            .await
+            .unwrap();
+        let second = store_asset(&root, 1, AssetKind::Image, "My Art.png", &picture)
+            .await
+            .unwrap();
+
+        assert!(wrong_type.is_err());
+        assert!(not_a_picture.is_err());
+        assert_eq!(first, "video-generator/projects/1/My Art.png");
+        assert_eq!(second, "video-generator/projects/1/My Art-2.png");
+        assert!(root.join(&first).is_file());
+
+        remove_project_files(&root, 1).await.unwrap();
+
+        assert!(!root.join("video-generator/projects/1").exists());
+
+        fs::remove_dir_all(&root).await.unwrap();
+    }
+}

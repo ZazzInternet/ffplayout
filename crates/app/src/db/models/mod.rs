@@ -8,6 +8,7 @@ use sqlx::{FromRow, Pool, Row, Sqlite, sqlite::SqliteRow, types::Json};
 
 mod config_dump;
 mod playlist;
+mod video;
 mod web_page;
 
 use crate::{
@@ -22,6 +23,11 @@ use crate::{
 
 pub use config_dump::{ConfigDump, SettingsRow};
 pub use playlist::{PlaylistSummary, ScheduleEntry, StoredPlaylist, program_length};
+pub use video::{
+    AiProvider, AiService, AiSettings, MAX_VIDEO_IMAGES, MAX_VIDEO_SECONDS, MIN_SCENE_SECONDS,
+    MIN_VIDEO_SECONDS, SceneMotion, SceneTextPosition, SceneTextSize, SceneTransition,
+    VIDEO_FOLDER, VideoAudio, VideoProject, VideoScene,
+};
 pub use web_page::{
     WEB_SOURCE_SCHEME, WebPage, WebStep, WebStepAction, is_web_source, web_page_id,
 };

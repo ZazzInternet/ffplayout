@@ -41,6 +41,7 @@ mod public;
 mod setup;
 mod system;
 mod user;
+mod video;
 mod web;
 
 pub use channel::*;
@@ -59,6 +60,7 @@ pub use public::*;
 pub use setup::*;
 pub use system::*;
 pub use user::*;
+pub use video::*;
 pub use web::*;
 
 use crate::{

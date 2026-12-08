@@ -281,7 +281,9 @@ impl SlideshowSpec {
             bail!("a video needs at least one picture");
         }
 
-        if self.width < 16 || self.height < 16 || self.width % 2 != 0 || self.height % 2 != 0 {
+        let even = self.width.is_multiple_of(2) && self.height.is_multiple_of(2);
+
+        if self.width < 16 || self.height < 16 || !even {
             bail!("the picture size must be even and at least 16x16");
         }
 
