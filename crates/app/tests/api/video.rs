@@ -230,7 +230,7 @@ async fn ai_settings_are_for_admins_and_never_return_keys() {
 
     assert_eq!(
         before,
-        json!({"script": false, "voice": false, "voices": []})
+        json!({"script": false, "voice": false, "voices": [], "music": []})
     );
 
     for invalid in [

@@ -24,7 +24,7 @@ use crate::{
         },
         errors::ServiceError,
         video::{
-            AssetKind, RenderFormat, RenderStatus, media_seconds, pictures_for_model,
+            AssetKind, RenderFormat, RenderStatus, list_music, media_seconds, pictures_for_model,
             project_folder, remove_project_files, render_status, start_render, store_asset,
             stored_file,
         },
@@ -101,6 +101,8 @@ pub struct VideoOptions {
     /// An AI service speaks narrations.
     voice: bool,
     voices: Vec<String>,
+    /// Music of the channel as paths below its storage.
+    music: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -337,10 +339,13 @@ pub async fn get_video_options(
         None => Vec::new(),
     };
 
+    let root = storage_root(&state, channel).await?;
+
     Ok(Json(VideoOptions {
         script: settings.script_service().is_some(),
         voice: voice_service.is_some(),
         voices,
+        music: list_music(&root).await?,
     }))
 }
 
@@ -473,7 +478,8 @@ pub async fn delete_video_project(
 /// **Add a picture or an audio file to a video project**
 ///
 /// `kind` is `image`, `voice` (a recording that replaces the narration) or
-/// `music`. The file is sent as the multipart field `file`.
+/// `music`. Music is kept for all videos of the channel. The file is sent as
+/// the multipart field `file`.
 ///
 /// ```BASH
 /// curl -X POST 'http://127.0.0.1:8787/api/video/1/3/asset?kind=image' \

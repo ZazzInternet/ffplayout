@@ -124,9 +124,43 @@ impl RenderFormat {
     }
 }
 
-/// Folder of the pictures and audio of a project, below the storage.
+/// Folder of the pictures and spoken tracks of a project, below the storage.
 pub fn project_folder(project_id: i32) -> String {
     format!("{VIDEO_FOLDER}/projects/{project_id}")
+}
+
+/// Folder of the music all projects of a channel share, below the storage.
+/// Music outlives the project it was uploaded for, so the next video can use
+/// it again.
+pub fn music_folder() -> String {
+    format!("{VIDEO_FOLDER}/music")
+}
+
+/// Lists the music of a channel as paths below the storage.
+pub async fn list_music(root: &Path) -> Result<Vec<String>, ServiceError> {
+    let folder = music_folder();
+    let (directory, _, _) = norm_abs_path(root, &folder)?;
+    let mut entries = match fs::read_dir(&directory).await {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error.into()),
+    };
+    let mut music = Vec::new();
+
+    while let Some(entry) = entries.next_entry().await? {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let is_audio = file_extension(Path::new(&name))
+            .map(str::to_lowercase)
+            .is_some_and(|extension| AUDIO_EXTENSIONS.contains(&extension.as_str()));
+
+        if is_audio && entry.file_type().await?.is_file() {
+            music.push(format!("{folder}/{name}"));
+        }
+    }
+
+    music.sort_by_key(|path| path.to_lowercase());
+
+    Ok(music)
 }
 
 /// Resolves a path below the storage to an existing file.
@@ -173,7 +207,10 @@ pub async fn store_asset(
         )));
     }
 
-    let folder = project_folder(project_id);
+    let folder = match kind {
+        AssetKind::Image | AssetKind::Voice => project_folder(project_id),
+        AssetKind::Music => music_folder(),
+    };
     let (directory, _, _) = norm_abs_path(root, &folder)?;
 
     fs::create_dir_all(&directory).await?;
@@ -226,8 +263,8 @@ async fn is_readable(path: &Path, kind: AssetKind) -> bool {
     }
 }
 
-/// Removes the pictures and audio of a project. Its rendered video stays: it
-/// is a media file of the channel and may be in use by playlists.
+/// Removes the pictures and spoken tracks of a project. Its rendered video
+/// stays: it is a media file of the channel and may be in use by playlists.
 pub async fn remove_project_files(root: &Path, project_id: i32) -> Result<(), ServiceError> {
     let (directory, _, _) = norm_abs_path(root, &project_folder(project_id))?;
 
@@ -737,9 +774,38 @@ mod tests {
         assert_eq!(second, "video-generator/projects/1/My Art-2.png");
         assert!(root.join(&first).is_file());
 
+        let sound = fs::read(storage().join("media_mix/audio.mp3"))
+            .await
+            .unwrap();
+        let not_music = store_asset(&root, 1, AssetKind::Music, "Jingle.mp3", b"no sound").await;
+        let music = store_asset(&root, 1, AssetKind::Music, "Jingle.mp3", &sound)
+            .await
+            .unwrap();
+
+        // A file that only claims to be audio is refused.
+        assert!(not_music.is_err());
+        assert_eq!(music, "video-generator/music/Jingle.mp3");
+
+        fs::write(root.join("video-generator/music/a-theme.WAV"), b"x")
+            .await
+            .unwrap();
+        fs::write(root.join("video-generator/music/notes.txt"), b"x")
+            .await
+            .unwrap();
+
+        assert_eq!(
+            list_music(&root).await.unwrap(),
+            vec![
+                "video-generator/music/a-theme.WAV",
+                "video-generator/music/Jingle.mp3"
+            ]
+        );
+
         remove_project_files(&root, 1).await.unwrap();
 
         assert!(!root.join("video-generator/projects/1").exists());
+        // Music belongs to the channel, not to one project.
+        assert!(root.join(&music).exists());
 
         fs::remove_dir_all(&root).await.unwrap();
     }
