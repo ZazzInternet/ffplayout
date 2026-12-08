@@ -340,8 +340,8 @@ impl SlideshowSpec {
             filter,
             "[{index}:v]trim=end_frame=1,split[a{index}][b{index}];\
              [a{index}]scale={small_width}:{small_height}:force_original_aspect_ratio=increase,\
-             crop={small_width}:{small_height},gblur=sigma=6,scale={width}:{height},\
-             eq=brightness=-0.12[bg{index}];\
+             crop={small_width}:{small_height},gblur=sigma=14,scale={width}:{height},\
+             eq=brightness=-0.18:saturation=0.8[bg{index}];\
              [b{index}]scale={width}:{height}:force_original_aspect_ratio=decrease[fg{index}];\
              [bg{index}][fg{index}]overlay=(W-w)/2:(H-h)/2,format=yuv420p,setsar=1,\
              loop=loop={frames}:size=1:start=0,setpts=N/{fps}/TB,trim=duration={seconds:.3}"

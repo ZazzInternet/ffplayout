@@ -293,6 +293,81 @@ declare global {
         preroll: number
     }
 
+    type AiProvider = '' | 'anthropic' | 'openai' | 'openrouter'
+
+    /** AI services of the video generator; the keys stay on the server. */
+    interface AiSettings {
+        anthropic_key_set: boolean
+        openai_key_set: boolean
+        openrouter_key_set: boolean
+        script_provider: AiProvider
+        script_model: string
+        voice_provider: AiProvider
+        voice_model: string
+    }
+
+    interface AiModel {
+        id: string
+        name: string
+    }
+
+    interface VideoScene {
+        /** Picture below the storage of the channel. */
+        image: string
+        seconds: number
+        motion: 'none' | 'zoom_in' | 'zoom_out' | 'pan_left' | 'pan_right'
+        transition: 'cut' | 'fade' | 'slide' | 'wipe' | 'zoom'
+        text: string
+        text_position: 'top' | 'center' | 'bottom'
+        text_size: 'small' | 'medium' | 'large'
+        text_color: string
+        text_boxed: boolean
+    }
+
+    interface VideoAudio {
+        narration: string
+        voice: string
+        /** Spoken track below the storage; empty for none. */
+        voice_file: string
+        /** The narration text the spoken track was generated from. */
+        spoken_narration: string
+        /** Music below the storage; empty for none. */
+        music: string
+        music_volume: number
+    }
+
+    interface VideoRenderStatus {
+        state: 'idle' | 'rendering' | 'done' | 'failed'
+        /** Finished share of the video from 0 to 1. */
+        progress: number
+        error: string
+    }
+
+    interface VideoProject {
+        id: number
+        channel_id: number
+        name: string
+        /** Length of the video in seconds. */
+        seconds: number
+        briefing: string
+        images: string[]
+        scenes: VideoScene[]
+        audio: VideoAudio
+        /** Rendered file below the storage; empty before the first render. */
+        output: string
+        updated_at: string
+        voice_seconds: number | null
+        render: VideoRenderStatus
+    }
+
+    /** What the video generator offers with the current AI settings. */
+    interface VideoOptions {
+        script: boolean
+        voice: boolean
+        voices: string[]
+        music: string[]
+    }
+
     interface WebPageTest {
         success: boolean
         error: string | null

@@ -1,0 +1,113 @@
+import { defineStore } from 'pinia'
+
+import { authFetch } from '@/composables/authFetch'
+
+const jsonHeaders = { 'Content-Type': 'application/json' }
+
+export type VideoAssetKind = 'image' | 'voice' | 'music'
+
+/** What a client may store of a project; the rest is set by the server. */
+export type VideoProjectDraft = Pick<VideoProject, 'name' | 'seconds' | 'briefing' | 'images' | 'scenes' | 'audio'>
+
+/** Video projects of the selected channel. */
+export const useVideoProjects = defineStore('videoProjects', {
+    state: () => ({
+        channel: 0,
+        projects: [] as VideoProject[],
+        options: { script: false, voice: false, voices: [], music: [] } as VideoOptions,
+        isLoading: false,
+    }),
+
+    actions: {
+        async load(channel: number | undefined) {
+            if (!channel) return
+
+            this.isLoading = true
+
+            try {
+                const [projects, options] = await Promise.all([
+                    authFetch<VideoProject[]>(`/api/video/${channel}`),
+                    authFetch<VideoOptions>(`/api/video/${channel}/options`),
+                ])
+
+                this.channel = channel
+                this.projects = projects
+                this.options = options
+            } finally {
+                this.isLoading = false
+            }
+        },
+
+        /** Puts the stored form of a project into the list. */
+        keep(project: VideoProject): VideoProject {
+            const index = this.projects.findIndex((item) => item.id === project.id)
+
+            if (index === -1) this.projects.unshift(project)
+            else this.projects[index] = project
+
+            return project
+        },
+
+        async get(channel: number, id: number): Promise<VideoProject> {
+            return this.keep(await authFetch<VideoProject>(`/api/video/${channel}/${id}`))
+        },
+
+        /** Creates a project, or updates the one with `id`. */
+        async save(channel: number, id: number, draft: VideoProjectDraft): Promise<VideoProject> {
+            const project = await authFetch<VideoProject>(
+                id ? `/api/video/${channel}/${id}` : `/api/video/${channel}`,
+                {
+                    method: id ? 'PUT' : 'POST',
+                    headers: jsonHeaders,
+                    body: JSON.stringify(draft),
+                },
+            )
+
+            return this.keep(project)
+        },
+
+        async remove(channel: number, id: number) {
+            await authFetch(`/api/video/${channel}/${id}`, { method: 'DELETE' })
+
+            this.projects = this.projects.filter((project) => project.id !== id)
+        },
+
+        /** Adds a picture, a recording or music to a project. */
+        async upload(channel: number, id: number, kind: VideoAssetKind, file: File): Promise<VideoProject> {
+            const body = new FormData()
+
+            body.append('file', file, file.name)
+
+            const project = await authFetch<VideoProject>(`/api/video/${channel}/${id}/asset?kind=${kind}`, {
+                method: 'POST',
+                body,
+            })
+
+            return this.keep(project)
+        },
+
+        /** Lets the AI service write the script, or change it as wished. */
+        async writeScript(channel: number, id: number, narration: boolean, wish = ''): Promise<VideoProject> {
+            const project = await authFetch<VideoProject>(`/api/video/${channel}/${id}/script`, {
+                method: 'POST',
+                headers: jsonHeaders,
+                body: JSON.stringify({ narration, wish }),
+            })
+
+            return this.keep(project)
+        },
+
+        /** Lets the AI voice speak the stored narration. */
+        async speak(channel: number, id: number): Promise<VideoProject> {
+            return this.keep(await authFetch<VideoProject>(`/api/video/${channel}/${id}/voice`, { method: 'POST' }))
+        },
+
+        async render(channel: number, id: number): Promise<VideoRenderStatus> {
+            return authFetch<VideoRenderStatus>(`/api/video/${channel}/${id}/render`, { method: 'POST' })
+        },
+
+        async renderStatus(channel: number, id: number): Promise<VideoRenderStatus> {
+            return authFetch<VideoRenderStatus>(`/api/video/${channel}/${id}/status`)
+        },
+    },
+})

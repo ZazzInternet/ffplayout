@@ -1,0 +1,99 @@
+## Video Generator
+
+The video generator turns pictures into a short video: an offer of the week, a
+seasonal campaign, an announcement. The result is a normal media file of the
+channel. It is added to playlists and scheduled like an uploaded video, and it
+plays for as long as a playlist uses it.
+
+Open **Media** in the web frontend and choose the tab **Video generator**.
+
+### Creating a video
+
+**Create video** asks for what the video shows:
+
+- **Name**: also the name of the file.
+- **Pictures**: JPG, PNG or WebP, dropped from the computer. Their order is
+  the order of the video. A picture whose shape differs from the video, for
+  example an upright one, is shown complete on a blurred copy of itself.
+- **What is the video about?**: the offer in plain words. Prices, dates and
+  phone numbers are taken exactly from this text and from the pictures.
+- **Length**: 15, 30 or 60 seconds, or any length from 5 seconds to 10 minutes.
+- **Sound**: an AI narration (with music, if wanted), an own recording, music
+  only, or no sound. Music that was sent once is kept for the next videos of
+  the channel.
+
+With an AI service for the script, the service looks at the pictures and the
+description and writes the scenes: which picture is shown for how long, the
+short text on it and the narration. Without one, every picture is shown for
+the same time and the texts are written by hand in the next step.
+
+The second step shows the finished video. Texts and times can be corrected
+there, and **More options per scene** offers the position, size and colour of
+a text, the movement of the picture and the transition. **Update the video**
+renders it again. **Ask the AI for a change** takes a wish in plain words,
+such as "shorter texts" or "start with the price".
+
+A narration that is longer than the video is cut off at its end; the page says
+so and offers to make the video longer.
+
+### Where the video is stored
+
+The video is written to `video-generator/<name>.mp4` in the storage of the
+channel, in the picture size and frame rate of the channel and at its loudness
+target. It appears in the file list of the media page.
+
+To put it on air, add the file to a playlist in the player. For a campaign
+with an end, schedule a playlist in the
+[calendar](/docs/playlist_calendar.md).
+
+Rendering a video again replaces its file in one step, so a playlist that
+uses it plays the new version the next time the file starts.
+
+The project of a video stays in the list of the generator, so it can be
+changed and rendered again. Deleting a project removes its pictures and its
+narration; the rendered video stays in the media files. The pictures of a
+project are stored in `video-generator/projects/<id>/`, the music of the
+channel in `video-generator/music/`. Music placed in that folder with the
+media browser is offered as well.
+
+### Who can use it
+
+Every user with access to a channel can create videos for it. The AI services
+are set up by a global administrator.
+
+### AI services
+
+A global administrator sets them up under **System → AI services**. Each
+function has its own provider and model:
+
+| Function  | What it does                                            | Providers                     |
+| --------- | ------------------------------------------------------- | ----------------------------- |
+| Script    | Looks at the pictures and writes scenes, texts, narration | Anthropic, OpenAI, OpenRouter |
+| Narration | Speaks the narration text                               | OpenAI, OpenRouter            |
+
+The model of the script must accept images. **List models** asks the provider
+for its models with the stored key.
+
+The API keys are stored in the database of ffplayout, like the password of the
+mail server. They are never sent to the browser; the page only shows whether a
+key is stored. The keys are not part of `--dump-config`/`--import-config`.
+
+When someone asks for a script, small copies of the pictures, the description
+and the name of the video are sent to the provider of the script. When someone
+asks for a narration, its text is sent to the provider of the narration.
+Nothing is sent before that. Each request is charged by the provider.
+
+The video itself is put together on the server by FFmpeg. No AI service
+receives or produces video.
+
+### Rendering
+
+A channel renders one video at a time. The render runs with a lower priority
+than the playout, so a channel that is on air keeps the processor it needs.
+A video of 30 seconds in 1080p takes about one minute on a current server.
+
+### API
+
+See the video generator routes in the API documentation: `/api/video/{channel}`
+for projects, `/api/video/{channel}/{id}/script`, `/voice` and `/render` for
+the steps, and `/api/global/ai` for the AI services.

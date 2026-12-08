@@ -37,6 +37,10 @@ Generate playlists based on template.
 
 Use of remote sources, like https://example.org/video.mp4
 
+### **[Video Generator](/docs/video_generator.md)**
+
+Turn pictures into short videos, with a script and a narration by AI services.
+
 ### **[Web Pages](/docs/web_pages.md)**
 
 Show web pages in a playlist, including login and navigation steps.

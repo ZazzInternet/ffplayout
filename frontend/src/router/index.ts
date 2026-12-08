@@ -153,6 +153,12 @@ const settingsRoutes: RouteRecordRaw[] = [
         meta: { roles: ['global_admin'] },
     },
     {
+        path: 'ai',
+        name: 'settings-ai',
+        component: () => import('@/components/config/ConfigAi.vue'),
+        meta: { roles: ['global_admin'] },
+    },
+    {
         path: 'status',
         name: 'settings-status',
         component: () => import('@/components/settings/SettingsStatus.vue'),

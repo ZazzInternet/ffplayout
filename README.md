@@ -29,6 +29,7 @@ Check the [releases](https://github.com/ffplayout/ffplayout/releases/latest) for
 - prepare playlists ahead and put them on air with a [calendar](/docs/playlist_calendar.md): once or on weekdays, with a default playlist in between
 - [remote source](/docs/remote_source.md)
 - [web pages](/docs/web_pages.md) as playlist sources, with automated login and navigation
+- [video generator](/docs/video_generator.md): short videos from pictures, with script and narration by AI services
 - trim last clip, to get full 24 hours
 - when playlist is not 24 hours long, loop fillers until time is full
 - set a custom day start, for example from 06:00 to 06:00 instead of midnight to midnight

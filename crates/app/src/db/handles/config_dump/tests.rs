@@ -235,14 +235,18 @@ async fn table_allowlist_covers_schema_except_sessions_and_migration_state() {
         .iter()
         // Prepared playlists and their calendar are programme content, like
         // the playlist files they replace, and stay out of a settings dump.
+        // So do video projects, whose pictures live in the storage. The keys
+        // of the AI services are billing credentials and are not exported.
         .filter(|table| {
             !matches!(
                 table.as_str(),
                 "_sqlx_migrations"
                     | "auth_refresh_tokens"
+                    | "config_ai"
                     | "playlists"
                     | "playlist_schedule"
                     | "playlist_library_state"
+                    | "video_projects"
             )
         })
         .map(String::as_str)
