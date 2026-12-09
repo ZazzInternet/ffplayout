@@ -304,8 +304,6 @@ declare global {
         script_model: string
         voice_provider: AiProvider
         voice_model: string
-        image_provider: AiProvider
-        image_model: string
         video_provider: AiProvider
         video_model: string
     }
@@ -316,8 +314,10 @@ declare global {
     }
 
     interface VideoScene {
-        /** Picture below the storage of the channel. */
+        /** Clip below the storage of the channel. */
         image: string
+        /** What the clip was filmed from. */
+        prompt: string
         seconds: number
         motion: 'none' | 'zoom_in' | 'zoom_out' | 'pan_left' | 'pan_right'
         transition: 'cut' | 'fade' | 'slide' | 'wipe' | 'zoom'
@@ -356,6 +356,7 @@ declare global {
         /** Length of the video in seconds. */
         seconds: number
         briefing: string
+        /** Reference pictures, such as a logo, below the storage. */
         images: string[]
         scenes: VideoScene[]
         audio: VideoAudio
@@ -363,6 +364,8 @@ declare global {
         output: string
         updated_at: string
         voice_seconds: number | null
+        /** What the clips of the project have cost so far, in US dollars. */
+        cost: number
         render: VideoRenderStatus
     }
 
@@ -370,13 +373,17 @@ declare global {
     interface VideoOptions {
         script: boolean
         voice: boolean
-        /** An AI service draws the pictures of videos made from text alone. */
-        image: boolean
-        /** An AI service generates video clips from a description. */
+        /** An AI service films video clips from a description. */
         video: boolean
         /** Clip lengths in seconds the video model offers; empty when unknown. */
         clip_seconds: number[]
+        /** US dollars per second of video; null when the provider names none. */
+        clip_price: number | null
+        /** Most clips filmed in one go. */
         max_clips: number
+        max_scenes: number
+        /** What the clips of the channel have cost this month, in US dollars. */
+        cost_month: number
         voices: string[]
         music: string[]
     }

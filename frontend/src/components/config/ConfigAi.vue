@@ -11,15 +11,15 @@ import { useAuth } from '@/stores/auth'
 import { useIndex } from '@/stores/index'
 
 type Provider = Exclude<AiProvider, ''>
-type AiFunction = 'script' | 'voice' | 'image' | 'video'
+type AiFunction = 'video' | 'script' | 'voice'
 
-const FUNCTIONS: AiFunction[] = ['script', 'voice', 'image', 'video']
+const FUNCTIONS: AiFunction[] = ['video', 'script', 'voice']
 
 /** What each provider is used for here. Video clips are ordered through OpenRouter only. */
 const PROVIDERS: { id: Provider; name: string; functions: AiFunction[] }[] = [
     { id: 'anthropic', name: 'Anthropic (Claude)', functions: ['script'] },
-    { id: 'openai', name: 'OpenAI', functions: ['script', 'voice', 'image'] },
-    { id: 'openrouter', name: 'OpenRouter', functions: ['script', 'voice', 'image', 'video'] },
+    { id: 'openai', name: 'OpenAI', functions: ['script', 'voice'] },
+    { id: 'openrouter', name: 'OpenRouter', functions: ['video', 'script', 'voice'] },
 ]
 
 const { t } = useI18n()
@@ -30,11 +30,10 @@ const settings = ref({} as AiSettings)
 const savedSettings = ref({} as AiSettings)
 const keys = reactive<Record<Provider, string>>({ anthropic: '', openai: '', openrouter: '' })
 const clear = reactive<Record<Provider, boolean>>({ anthropic: false, openai: false, openrouter: false })
-const models = reactive<Record<AiFunction, AiModel[]>>({ script: [], voice: [], image: [], video: [] })
+const models = reactive<Record<AiFunction, AiModel[]>>({ script: [], voice: [], video: [] })
 const loadingModels = reactive<Record<AiFunction, boolean>>({
     script: false,
     voice: false,
-    image: false,
     video: false,
 })
 const loading = ref(true)
@@ -43,7 +42,6 @@ const saving = ref(false)
 const ready = computed<Record<AiFunction, boolean>>(() => ({
     script: isReady(savedSettings.value.script_provider, savedSettings.value.script_model),
     voice: isReady(savedSettings.value.voice_provider, savedSettings.value.voice_model),
-    image: isReady(savedSettings.value.image_provider, savedSettings.value.image_model),
     video: isReady(savedSettings.value.video_provider, savedSettings.value.video_model),
 }))
 
@@ -105,8 +103,6 @@ async function save() {
                 script_model: settings.value.script_model,
                 voice_provider: settings.value.voice_provider,
                 voice_model: settings.value.voice_model,
-                image_provider: settings.value.image_provider,
-                image_model: settings.value.image_model,
                 video_provider: settings.value.video_provider,
                 video_model: settings.value.video_model,
             }),

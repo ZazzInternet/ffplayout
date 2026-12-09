@@ -4,7 +4,6 @@ use axum::{
     Json,
     extract::{Multipart, Path, Query, State},
 };
-use futures_util::future::try_join_all;
 use protect_axum::authorities::AuthDetails;
 use serde::{Deserialize, Serialize};
 
@@ -20,16 +19,14 @@ use crate::{
     player::controller::ChannelManager,
     utils::{
         ai::{
-            AiEndpoints, AiFunction, AiModel, ClipPatience, ImageShape, ScriptRequest,
-            ScriptRevision, VideoScript, clip_model, draw_image, list_models, list_voices,
-            plain_script, required_service, speak, write_script,
+            AiEndpoints, AiFunction, AiModel, ClipPatience, clip_model, list_models, list_voices,
+            required_service, speak,
         },
         errors::ServiceError,
         video::{
-            AssetKind, ClipServices, MAX_CLIPS, RenderFormat, RenderStatus, forget_render,
-            list_music, make_backdrop, media_seconds, pictures_for_model, project_folder,
-            remove_project_files, render_status, start_clips, start_render, store_asset,
-            store_drawn_picture, stored_file,
+            AssetKind, ClipJob, ClipServices, MAX_CLIPS, MAX_SCENES, RenderFormat, RenderStatus,
+            forget_render, list_music, media_seconds, project_folder, remove_project_files,
+            render_status, start_clips, start_render, store_asset, stored_file,
         },
     },
 };
@@ -45,6 +42,8 @@ pub struct VideoProjectView {
     project: VideoProject,
     /// Length of the spoken track in seconds, when there is one.
     voice_seconds: Option<f64>,
+    /// What the clips of the project have cost so far, in US dollars.
+    cost: f64,
     render: RenderStatus,
 }
 
@@ -58,8 +57,6 @@ pub struct AiSettingsResponse {
     script_model: String,
     voice_provider: String,
     voice_model: String,
-    image_provider: String,
-    image_model: String,
     video_provider: String,
     video_model: String,
 }
@@ -74,8 +71,6 @@ impl From<AiSettings> for AiSettingsResponse {
             script_model: settings.script_model,
             voice_provider: settings.voice_provider,
             voice_model: settings.voice_model,
-            image_provider: settings.image_provider,
-            image_model: settings.image_model,
             video_provider: settings.video_provider,
             video_model: settings.video_model,
         }
@@ -96,8 +91,6 @@ pub struct UpdateAiSettings {
     script_model: String,
     voice_provider: String,
     voice_model: String,
-    image_provider: String,
-    image_model: String,
     video_provider: String,
     video_model: String,
 }
@@ -115,14 +108,18 @@ pub struct VideoOptions {
     script: bool,
     /// An AI service speaks narrations.
     voice: bool,
-    /// An AI service draws the pictures of videos made from text alone.
-    image: bool,
-    /// An AI service generates video clips from a description.
+    /// An AI service films video clips from a description.
     video: bool,
     /// Clip lengths in seconds the video model offers; empty when unknown.
     clip_seconds: Vec<u32>,
-    /// Most clips one video is made of.
+    /// US dollars per second of video, from the price list of the provider.
+    clip_price: Option<f64>,
+    /// Most clips that are filmed in one go.
     max_clips: usize,
+    /// Most scenes of one video.
+    max_scenes: usize,
+    /// What the clips of this channel have cost this month, in US dollars.
+    cost_month: f64,
     voices: Vec<String>,
     /// Music of the channel as paths below its storage.
     music: Vec<String>,
@@ -135,10 +132,28 @@ pub struct AssetQuery {
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
-pub struct ScriptOptions {
-    /// Whether the script includes a narration.
+pub struct ClipOptions {
+    /// Whether a narration is written for the video.
     narration: bool,
-    /// What to change in the current script; empty writes a new one.
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct SceneOptions {
+    /// What the clip shows.
+    prompt: String,
+    /// Index of the scene, counted from 0; left out, the end of the video.
+    position: Option<usize>,
+    /// Put the clip in place of the scene instead of adding one.
+    replace: bool,
+    /// Wanted length of the clip in seconds.
+    seconds: Option<f64>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct WishOptions {
+    /// What to change in the video.
     wish: String,
 }
 
@@ -181,9 +196,16 @@ async fn view(state: &AppState, project: VideoProject) -> Result<VideoProjectVie
         }
     };
 
+    let cost = handles::select_video_costs(&state.pool, project.channel_id)
+        .await?
+        .iter()
+        .find(|cost| cost.project_id == project.id)
+        .map_or(0.0, |cost| cost.cost);
+
     Ok(VideoProjectView {
         render: render_status(project.channel_id, project.id),
         voice_seconds,
+        cost,
         project,
     })
 }
@@ -199,8 +221,10 @@ fn authorize(
 
 /// #### Video Generator
 ///
-/// A video project turns pictures, text and audio into a media file of the
-/// channel. An AI service can write its script and speak its narration.
+/// A video project is filmed by an AI video model from a description and
+/// becomes a media file of the channel. Reference pictures, such as a logo,
+/// guide what the model films; texts, a narration and music are added by
+/// ffplayout.
 ///
 /// **Get the AI settings**
 ///
@@ -238,7 +262,6 @@ pub async fn update_ai_settings(
     for provider in [
         &data.script_provider,
         &data.voice_provider,
-        &data.image_provider,
         &data.video_provider,
     ] {
         if !provider.is_empty() && AiProvider::parse(provider).is_none() {
@@ -257,15 +280,6 @@ pub async fn update_ai_settings(
         )));
     }
 
-    let draws = AiProvider::parse(&data.image_provider).is_none_or(AiProvider::draws);
-
-    if !draws {
-        return Err(ServiceError::BadRequest(format!(
-            "{} draws no pictures",
-            data.image_provider
-        )));
-    }
-
     let films = AiProvider::parse(&data.video_provider).is_none_or(AiProvider::films);
 
     if !films {
@@ -275,12 +289,7 @@ pub async fn update_ai_settings(
         )));
     }
 
-    let models = [
-        &data.script_model,
-        &data.voice_model,
-        &data.image_model,
-        &data.video_model,
-    ];
+    let models = [&data.script_model, &data.voice_model, &data.video_model];
 
     if models.iter().any(|model| model.len() > 200) {
         return Err(ServiceError::BadRequest(
@@ -324,8 +333,6 @@ pub async fn update_ai_settings(
     settings.script_model = data.script_model.trim().to_string();
     settings.voice_provider = data.voice_provider;
     settings.voice_model = data.voice_model.trim().to_string();
-    settings.image_provider = data.image_provider;
-    settings.image_model = data.image_model.trim().to_string();
     settings.video_provider = data.video_provider;
     settings.video_model = data.video_model.trim().to_string();
 
@@ -355,7 +362,6 @@ pub async fn get_ai_models(
     let function = match query.function.as_str() {
         "script" => AiFunction::Script,
         "voice" => AiFunction::Voice,
-        "image" => AiFunction::Image,
         "video" => AiFunction::Video,
         _ => return Err(ServiceError::BadRequest("unknown function".to_string())),
     };
@@ -400,21 +406,24 @@ pub async fn get_video_options(
 
     let root = storage_root(&state, channel).await?;
     let video_service = settings.video_service();
-    let clip_seconds = match &video_service {
+    // A provider that is unreachable must not block the generator; filming
+    // then reports the problem when it is asked for.
+    let model = match &video_service {
         Some(service) => clip_model(service, &AiEndpoints::default())
             .await
-            .map(|model| model.durations)
             .unwrap_or_default(),
-        None => Vec::new(),
+        None => Default::default(),
     };
 
     Ok(Json(VideoOptions {
         script: settings.script_service().is_some(),
         voice: voice_service.is_some(),
-        image: settings.image_service().is_some(),
         video: video_service.is_some(),
-        clip_seconds,
+        clip_seconds: model.durations,
+        clip_price: model.price_per_second,
         max_clips: MAX_CLIPS,
+        max_scenes: MAX_SCENES,
+        cost_month: handles::select_video_cost_of_month(&state.pool, channel).await?,
         voices,
         music: list_music(&root).await?,
     }))
@@ -434,9 +443,14 @@ pub async fn get_video_projects(
     authorize(&user, &details, channel)?;
 
     let projects = handles::select_video_projects(&state.pool, channel).await?;
+    let costs = handles::select_video_costs(&state.pool, channel).await?;
     let views = projects
         .into_iter()
         .map(|project| VideoProjectView {
+            cost: costs
+                .iter()
+                .find(|cost| cost.project_id == project.id)
+                .map_or(0.0, |cost| cost.cost),
             render: render_status(project.channel_id, project.id),
             // The list does not open every audio file to measure it.
             voice_seconds: None,
@@ -494,7 +508,8 @@ pub async fn add_video_project(
 
 /// **Update a video project**
 ///
-/// The scenes are stretched or shortened to fill the length of the video.
+/// A video with scenes is as long as its scenes together; `seconds` only
+/// counts before the first clips are filmed.
 ///
 /// ```BASH
 /// curl -X PUT http://127.0.0.1:8787/api/video/1/3 -H 'Content-Type: application/json' \
@@ -511,6 +526,12 @@ pub async fn update_video_project(
 ) -> Result<Json<VideoProjectView>, ServiceError> {
     authorize(&user, &details, channel)?;
     data.channel_id = channel;
+
+    // A video is as long as its scenes: removing one makes it shorter.
+    if !data.scenes.is_empty() {
+        data.seconds = data.scenes.iter().map(|scene| scene.seconds).sum();
+    }
+
     data.validate().map_err(ServiceError::BadRequest)?;
 
     let project = handles::update_video_project(&state.pool, channel, id, data)
@@ -551,7 +572,8 @@ pub async fn delete_video_project(
 
 /// **Add a picture or an audio file to a video project**
 ///
-/// `kind` is `image`, `voice` (a recording that replaces the narration) or
+/// `kind` is `image` (a reference picture for the video model, such as a
+/// logo), `voice` (a recording that replaces the narration) or
 /// `music`. Music is kept for all videos of the channel. The file is sent as
 /// the multipart field `file`.
 ///
@@ -612,16 +634,22 @@ pub async fn add_video_asset(
     Ok(Json(view(&state, project).await?))
 }
 
-/// Makes the pictures of a script that was written without any: an AI service
-/// draws what the script describes, and a scene without a description, or a
-/// server without such a service, gets a plain backdrop.
-async fn picture_scenes(
+/// Starts filming for a project with the configured AI services.
+async fn film(
     state: &AppState,
-    project: &mut VideoProject,
-    script: VideoScript,
-    settings: &AiSettings,
-) -> Result<(), ServiceError> {
-    let manager = channel_manager(state, project.channel_id).await?;
+    channel: i32,
+    id: i32,
+    job: ClipJob,
+) -> Result<Json<RenderStatus>, ServiceError> {
+    let project = project_of(state, channel, id).await?;
+    let settings = handles::select_ai_settings(&state.pool).await?;
+    let services = ClipServices {
+        video: required_service(settings.video_service(), "video clips")?,
+        script: settings.script_service(),
+        endpoints: AiEndpoints::default(),
+        patience: ClipPatience::default(),
+    };
+    let manager = channel_manager(state, channel).await?;
     let (root, format) = {
         let config = manager.config.read().await;
 
@@ -630,136 +658,20 @@ async fn picture_scenes(
             RenderFormat::of_channel(&config),
         )
     };
-    let service = settings.image_service();
-    let shape = ImageShape::of(format.width, format.height);
-    let endpoints = AiEndpoints::default();
-    let project_id = project.id;
-    // The pictures are drawn at the same time: one after the other, a video
-    // of six scenes would keep its author waiting for minutes.
-    let pictures = script.backgrounds.iter().enumerate().map(|(index, wanted)| {
-        let (root, service, endpoints) = (&root, &service, &endpoints);
 
-        async move {
-            match service {
-                Some(service) if !wanted.is_empty() => {
-                    let prompt = format!(
-                        "{wanted}. Background for a title card: no text, no letters, no numbers, \
-                         no logos, calm composition with free space in the middle."
-                    );
-                    let drawn = draw_image(service, endpoints, &prompt, shape).await?;
+    start_clips(state.pool.clone(), root, format, project, services, job).await?;
 
-                    store_drawn_picture(root, project_id, &drawn, format).await
-                }
-                _ => make_backdrop(root, project_id, index, format).await,
-            }
-        }
-    });
-    let paths = try_join_all(pictures).await?;
-
-    project.scenes.0 = script.scenes;
-
-    for (scene, path) in project.scenes.iter_mut().zip(&paths) {
-        scene.image.clone_from(path);
-    }
-
-    project.images.0 = paths;
-
-    Ok(())
+    Ok(Json(render_status(channel, id)))
 }
 
-/// **Let an AI service write the script of a video project**
-///
-/// The service sees the pictures and the description of the project and
-/// returns scenes and, when wanted, a narration. With a `wish` it changes the
-/// current script instead of writing a new one.
-///
-/// A project without pictures gets a script from its description alone, and
-/// its pictures are made here: drawn by the AI service for pictures, or plain
-/// backdrops without one. Without an AI service for the script, every
-/// sentence of the description becomes a scene.
-///
-/// ```BASH
-/// curl -X POST http://127.0.0.1:8787/api/video/1/3/script -H 'Content-Type: application/json' \
-/// -d '{ "narration": true, "wish": "" }' -H 'Authorization: Bearer <TOKEN>'
-/// ```
-pub async fn write_video_script(
-    State(state): State<AppState>,
-    Path((channel, id)): Path<(i32, i32)>,
-    user: AuthUser,
-    details: AuthDetails<Role>,
-    Json(options): Json<ScriptOptions>,
-) -> Result<Json<VideoProjectView>, ServiceError> {
-    authorize(&user, &details, channel)?;
-
-    let mut project = project_of(&state, channel, id).await?;
-
-    let settings = handles::select_ai_settings(&state.pool).await?;
-    let text_only = project.images.is_empty();
-
-    if text_only && project.briefing.trim().is_empty() {
-        return Err(ServiceError::BadRequest(
-            "add at least one picture or describe the video first".to_string(),
-        ));
-    }
-
-    if text_only && settings.script_service().is_none() {
-        let script = plain_script(&project.briefing, project.seconds, options.narration)?;
-
-        project.audio.narration.clone_from(&script.narration);
-        picture_scenes(&state, &mut project, script, &settings).await?;
-        project.validate().map_err(ServiceError::BadRequest)?;
-
-        let project = handles::update_video_project(&state.pool, channel, id, project)
-            .await?
-            .ok_or_else(|| not_found(channel, id))?;
-
-        return Ok(Json(view(&state, project).await?));
-    }
-
-    let service = required_service(settings.script_service(), "script")?;
-    let root = storage_root(&state, channel).await?;
-    let pictures = pictures_for_model(&root, &project.images).await?;
-    let wish = options.wish.trim();
-    let revision = (!wish.is_empty() && !project.scenes.is_empty()).then(|| ScriptRevision {
-        scenes: project.scenes.0.clone(),
-        narration: project.audio.narration.clone(),
-        wish: wish.to_string(),
-    });
-    let request = ScriptRequest {
-        name: project.name.clone(),
-        briefing: project.briefing.clone(),
-        seconds: project.seconds,
-        images: project.images.0.clone(),
-        pictures,
-        narration: options.narration,
-        revision,
-    };
-    let script = write_script(&service, &AiEndpoints::default(), &request).await?;
-
-    project.audio.narration.clone_from(&script.narration);
-
-    if text_only {
-        picture_scenes(&state, &mut project, script, &settings).await?;
-    } else {
-        project.scenes.0 = script.scenes;
-    }
-
-    project.validate().map_err(ServiceError::BadRequest)?;
-
-    let project = handles::update_video_project(&state.pool, channel, id, project)
-        .await?
-        .ok_or_else(|| not_found(channel, id))?;
-
-    Ok(Json(view(&state, project).await?))
-}
-
-/// **Let an AI service generate the clips of a video project**
+/// **Let an AI service film the whole video of a project**
 ///
 /// The video model films the description of the project as one or more
-/// clips, which become the scenes of the project. This runs in the
+/// clips, which replace the scenes of the project. This runs in the
 /// background and takes minutes; the status tells how far it is, with the
 /// stage `clips`. Every clip is charged by the provider. With an AI service
 /// for the script, it plans the clips and, when wanted, writes a narration.
+/// The reference pictures of the project are sent with every clip.
 ///
 /// ```BASH
 /// curl -X POST http://127.0.0.1:8787/api/video/1/3/clips -H 'Content-Type: application/json' \
@@ -770,39 +682,69 @@ pub async fn generate_video_clips(
     Path((channel, id)): Path<(i32, i32)>,
     user: AuthUser,
     details: AuthDetails<Role>,
-    Json(options): Json<ScriptOptions>,
+    Json(options): Json<ClipOptions>,
 ) -> Result<Json<RenderStatus>, ServiceError> {
     authorize(&user, &details, channel)?;
 
-    let project = project_of(&state, channel, id).await?;
-    let settings = handles::select_ai_settings(&state.pool).await?;
-    let services = ClipServices {
-        video: required_service(settings.video_service(), "video clips")?,
-        script: settings.script_service(),
-        endpoints: AiEndpoints::default(),
-        patience: ClipPatience::default(),
-    };
-    let manager = channel_manager(&state, channel).await?;
-    let (root, format) = {
-        let config = manager.config.read().await;
-
-        (
-            config.channel.storage.clone(),
-            RenderFormat::of_channel(&config),
-        )
+    let job = ClipJob::Whole {
+        narration: options.narration,
     };
 
-    start_clips(
-        state.pool.clone(),
-        root,
-        format,
-        project,
-        services,
-        options.narration,
-    )
-    .await?;
+    film(&state, channel, id, job).await
+}
 
-    Ok(Json(render_status(channel, id)))
+/// **Film one scene of a video project**
+///
+/// Films one clip from `prompt` and adds it as a scene at `position`
+/// (counted from 0; left out, at the end), or puts it in place of the scene
+/// there with `replace`. The other scenes stay as they are and are not
+/// charged again. `seconds` is the wanted length of the clip.
+///
+/// ```BASH
+/// curl -X POST http://127.0.0.1:8787/api/video/1/3/scene -H 'Content-Type: application/json' \
+/// -d '{ "prompt": "the monkey waves at the camera", "position": 2 }' \
+/// -H 'Authorization: Bearer <TOKEN>'
+/// ```
+pub async fn film_video_scene(
+    State(state): State<AppState>,
+    Path((channel, id)): Path<(i32, i32)>,
+    user: AuthUser,
+    details: AuthDetails<Role>,
+    Json(scene): Json<SceneOptions>,
+) -> Result<Json<RenderStatus>, ServiceError> {
+    authorize(&user, &details, channel)?;
+
+    let scenes = project_of(&state, channel, id).await?.scenes.len();
+    let job = ClipJob::Scene {
+        prompt: scene.prompt,
+        position: scene.position.unwrap_or(scenes),
+        replace: scene.replace,
+        seconds: scene.seconds.filter(|seconds| seconds.is_finite()),
+    };
+
+    film(&state, channel, id, job).await
+}
+
+/// **Change a video project by a wish**
+///
+/// The AI service for the script reads the wish and decides which scenes
+/// stay, which are filmed anew and where scenes are added or removed. Only
+/// the clips that change are filmed and charged.
+///
+/// ```BASH
+/// curl -X POST http://127.0.0.1:8787/api/video/1/3/revise -H 'Content-Type: application/json' \
+/// -d '{ "wish": "add a closing scene with the logo" }' -H 'Authorization: Bearer <TOKEN>'
+/// ```
+pub async fn revise_video(
+    State(state): State<AppState>,
+    Path((channel, id)): Path<(i32, i32)>,
+    user: AuthUser,
+    details: AuthDetails<Role>,
+    Json(options): Json<WishOptions>,
+) -> Result<Json<RenderStatus>, ServiceError> {
+    authorize(&user, &details, channel)?;
+
+    film(&state, channel, id, ClipJob::Wish { wish: options.wish }).await
 }
 
 /// **Let an AI voice speak the narration of a video project**

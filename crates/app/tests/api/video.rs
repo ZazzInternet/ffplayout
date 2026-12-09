@@ -141,8 +141,11 @@ async fn video_project_routes_cover_crud_validation_and_permissions() {
 
     let updated = json_body(updated).await;
 
-    assert_eq!(updated["scenes"][0]["seconds"], 5.0);
-    assert_eq!(updated["scenes"][1]["seconds"], 15.0);
+    // The video is as long as its scenes, whatever length was sent.
+    assert_eq!(updated["seconds"], 4.0);
+    assert_eq!(updated["scenes"][0]["seconds"], 1.0);
+    assert_eq!(updated["scenes"][1]["seconds"], 3.0);
+    assert_eq!(updated["cost"], 0.0);
     assert_eq!(updated["scenes"][1]["motion"], "zoom_in");
     assert_eq!(updated["output"], "");
 
@@ -230,15 +233,17 @@ async fn ai_settings_are_for_admins_and_never_return_keys() {
 
     assert_eq!(
         before,
-        json!({"script": false, "voice": false, "image": false, "video": false, "clip_seconds": [],
-            "max_clips": 6, "voices": [], "music": []})
+        json!({"script": false, "voice": false, "video": false, "clip_seconds": [],
+            "clip_price": null, "max_clips": 6, "max_scenes": 12, "cost_month": 0.0,
+            "voices": [], "music": []})
     );
 
     for invalid in [
         json!({"script_provider": "skynet"}),
         // Anthropic offers no speech.
         json!({"voice_provider": "anthropic", "voice_model": "x"}),
-        json!({"image_provider": "anthropic", "image_model": "x"}),
+        // Pictures are no longer drawn; the field is unknown.
+        json!({"image_provider": "openai", "image_model": "x"}),
         // Video clips are ordered through OpenRouter only.
         json!({"video_provider": "openai", "video_model": "x"}),
         json!({"script_provider": "anthropic", "secret": "x"}),
@@ -314,7 +319,7 @@ async fn ai_settings_are_for_admins_and_never_return_keys() {
 
 #[tokio::test]
 #[serial]
-async fn script_and_narration_ask_for_ai_settings_first() {
+async fn filming_and_narration_ask_for_ai_settings_first() {
     let fixture = security_fixture().await;
     let user = access_token(&fixture.state, 1).await;
     let created = json_body(
@@ -332,19 +337,6 @@ async fn script_and_narration_ask_for_ai_settings_first() {
     .await;
     let id = created["id"].as_i64().unwrap();
 
-    let no_pictures = send(
-        &fixture,
-        video_request(
-            "POST",
-            &format!("/api/video/1/{id}/script"),
-            &user,
-            Some(json!({"narration": true})),
-        ),
-    )
-    .await;
-
-    assert_eq!(no_pictures.status(), StatusCode::BAD_REQUEST);
-
     let no_video = send(
         &fixture,
         video_request(
@@ -357,6 +349,45 @@ async fn script_and_narration_ask_for_ai_settings_first() {
     .await;
 
     assert_eq!(no_video.status(), StatusCode::BAD_REQUEST);
+    assert!(
+        json_body(no_video)
+            .await
+            .as_str()
+            .unwrap()
+            .contains("administrator")
+    );
+
+    for (uri, body) in [
+        ("scene", json!({"prompt": "the monkey waves"})),
+        ("revise", json!({"wish": "add the logo"})),
+    ] {
+        let response = send(
+            &fixture,
+            video_request(
+                "POST",
+                &format!("/api/video/1/{id}/{uri}"),
+                &user,
+                Some(body),
+            ),
+        )
+        .await;
+
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{uri}");
+    }
+
+    // The script of a slideshow is no longer written.
+    let script = send(
+        &fixture,
+        video_request(
+            "POST",
+            &format!("/api/video/1/{id}/script"),
+            &user,
+            Some(json!({})),
+        ),
+    )
+    .await;
+
+    assert!(script.status().is_client_error());
 
     let no_voice = send(
         &fixture,
@@ -515,99 +546,4 @@ async fn uploaded_picture_is_rendered_into_a_media_file_of_the_channel() {
     assert_eq!(deleted.status(), StatusCode::OK);
     assert!(video.is_file());
     assert!(!fixture.root.join("storage").join(&image).exists());
-}
-
-#[tokio::test]
-#[serial]
-async fn video_from_text_alone_needs_no_pictures_and_no_ai_service() {
-    let fixture = security_fixture().await;
-    let user = access_token(&fixture.state, 1).await;
-    let created = json_body(
-        send(
-            &fixture,
-            video_request(
-                "POST",
-                "/api/video/1",
-                &user,
-                Some(json!({
-                    "name": "Só texto",
-                    "seconds": 6,
-                    "briefing": "Promoção de Natal! 500 Mega por R$ 79,90. Instalação grátis.",
-                })),
-            ),
-        )
-        .await,
-    )
-    .await;
-    let id = created["id"].as_i64().unwrap();
-
-    let scripted = send(
-        &fixture,
-        video_request(
-            "POST",
-            &format!("/api/video/1/{id}/script"),
-            &user,
-            Some(json!({"narration": true})),
-        ),
-    )
-    .await;
-
-    assert_eq!(scripted.status(), StatusCode::OK);
-
-    let project = json_body(scripted).await;
-    let scenes = project["scenes"].as_array().unwrap();
-    let images = project["images"].as_array().unwrap();
-
-    assert_eq!(scenes.len(), 3);
-    assert_eq!(images.len(), 3);
-    assert_eq!(scenes[1]["text"], "500 Mega por R$ 79,90");
-    assert_eq!(scenes[1]["text_position"], "center");
-    assert_eq!(scenes[1]["image"], images[1]);
-    // What was written is what a voice would speak.
-    assert_eq!(
-        project["audio"]["narration"],
-        "Promoção de Natal! 500 Mega por R$ 79,90. Instalação grátis."
-    );
-
-    for image in images {
-        let path = image.as_str().unwrap();
-
-        assert!(path.contains("/generated-"));
-        assert!(fixture.root.join("storage").join(path).is_file());
-    }
-
-    let started = send(
-        &fixture,
-        video_request("POST", &format!("/api/video/1/{id}/render"), &user, None),
-    )
-    .await;
-
-    assert_eq!(started.status(), StatusCode::OK);
-
-    let mut status = json!({});
-
-    for _ in 0..240 {
-        tokio::time::sleep(Duration::from_millis(500)).await;
-
-        status = json_body(
-            send(
-                &fixture,
-                video_request("GET", &format!("/api/video/1/{id}/status"), &user, None),
-            )
-            .await,
-        )
-        .await;
-
-        if status["state"] != "rendering" {
-            break;
-        }
-    }
-
-    assert_eq!(status["state"], "done", "{status}");
-    assert!(
-        fixture
-            .root
-            .join("storage/video-generator/Só texto.mp4")
-            .is_file()
-    );
 }

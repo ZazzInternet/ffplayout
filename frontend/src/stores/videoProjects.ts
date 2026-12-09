@@ -17,10 +17,12 @@ export const useVideoProjects = defineStore('videoProjects', {
         options: {
             script: false,
             voice: false,
-            image: false,
             video: false,
             clip_seconds: [],
+            clip_price: null,
             max_clips: 6,
+            max_scenes: 12,
+            cost_month: 0,
             voices: [],
             music: [],
         } as VideoOptions,
@@ -95,18 +97,29 @@ export const useVideoProjects = defineStore('videoProjects', {
             return this.keep(project)
         },
 
-        /** Lets the AI service write the script, or change it as wished. */
-        async writeScript(channel: number, id: number, narration: boolean, wish = ''): Promise<VideoProject> {
-            const project = await authFetch<VideoProject>(`/api/video/${channel}/${id}/script`, {
+        /** Starts filming one scene: a new one, or one again in its place. */
+        async filmScene(
+            channel: number,
+            id: number,
+            scene: { prompt: string; position?: number; replace: boolean; seconds?: number },
+        ): Promise<VideoRenderStatus> {
+            return authFetch<VideoRenderStatus>(`/api/video/${channel}/${id}/scene`, {
                 method: 'POST',
                 headers: jsonHeaders,
-                body: JSON.stringify({ narration, wish }),
+                body: JSON.stringify(scene),
             })
-
-            return this.keep(project)
         },
 
-        /** Starts generating the clips of a project with the AI video model. */
+        /** Starts changing the video as wished; only what changes is filmed. */
+        async revise(channel: number, id: number, wish: string): Promise<VideoRenderStatus> {
+            return authFetch<VideoRenderStatus>(`/api/video/${channel}/${id}/revise`, {
+                method: 'POST',
+                headers: jsonHeaders,
+                body: JSON.stringify({ wish }),
+            })
+        },
+
+        /** Starts filming the whole video of a project with the AI video model. */
         async generateClips(channel: number, id: number, narration: boolean): Promise<VideoRenderStatus> {
             return authFetch<VideoRenderStatus>(`/api/video/${channel}/${id}/clips`, {
                 method: 'POST',

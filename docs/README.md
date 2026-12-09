@@ -39,7 +39,7 @@ Use of remote sources, like https://example.org/video.mp4
 
 ### **[Video Generator](/docs/video_generator.md)**
 
-Turn pictures into short videos, with a script and a narration by AI services.
+Have an AI video model film short videos from a description, and change them scene by scene.
 
 ### **[Web Pages](/docs/web_pages.md)**
 

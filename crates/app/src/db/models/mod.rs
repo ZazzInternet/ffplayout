@@ -26,7 +26,7 @@ pub use playlist::{PlaylistSummary, ScheduleEntry, StoredPlaylist, program_lengt
 pub use video::{
     AiProvider, AiService, AiSettings, MAX_VIDEO_IMAGES, MAX_VIDEO_SECONDS, MIN_SCENE_SECONDS,
     MIN_VIDEO_SECONDS, SceneMotion, SceneTextPosition, SceneTextSize, SceneTransition,
-    VIDEO_FOLDER, VideoAudio, VideoProject, VideoScene,
+    VIDEO_FOLDER, VideoAudio, VideoCost, VideoProject, VideoScene,
 };
 pub use web_page::{
     WEB_SOURCE_SCHEME, WebPage, WebStep, WebStepAction, is_web_source, web_page_id,

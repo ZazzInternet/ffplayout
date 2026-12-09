@@ -11,10 +11,12 @@ const MAX_NAME_LENGTH: usize = 100;
 const MAX_BRIEFING_LENGTH: usize = 4_000;
 const MAX_NARRATION_LENGTH: usize = 4_000;
 const MAX_SCENE_TEXT_LENGTH: usize = 200;
+const MAX_PROMPT_LENGTH: usize = 2_000;
 const MAX_PATH_LENGTH: usize = 1_000;
-pub const MAX_VIDEO_IMAGES: usize = 20;
+/// Most reference pictures of a video.
+pub const MAX_VIDEO_IMAGES: usize = 4;
 const MAX_SCENES: usize = 40;
-pub const MIN_VIDEO_SECONDS: f64 = 5.0;
+pub const MIN_VIDEO_SECONDS: f64 = 1.0;
 pub const MAX_VIDEO_SECONDS: f64 = 600.0;
 pub const MIN_SCENE_SECONDS: f64 = 1.0;
 
@@ -54,11 +56,6 @@ impl AiProvider {
     pub fn films(self) -> bool {
         self == Self::Openrouter
     }
-
-    /// Whether the provider draws pictures.
-    pub fn draws(self) -> bool {
-        matches!(self, Self::Openai | Self::Openrouter)
-    }
 }
 
 /// Keys and models of the AI services, as stored. The keys are secrets.
@@ -71,10 +68,15 @@ pub struct AiSettings {
     pub script_model: String,
     pub voice_provider: String,
     pub voice_model: String,
-    pub image_provider: String,
-    pub image_model: String,
     pub video_provider: String,
     pub video_model: String,
+}
+
+/// What the clips of a video have cost, in US dollars.
+#[derive(Clone, Copy, Debug, Default, PartialEq, FromRow)]
+pub struct VideoCost {
+    pub project_id: i32,
+    pub cost: f64,
 }
 
 /// A provider with the model and key to use for one function.
@@ -103,12 +105,6 @@ impl AiSettings {
     pub fn voice_service(&self) -> Option<AiService> {
         self.service(&self.voice_provider, &self.voice_model)
             .filter(|service| service.provider.speaks())
-    }
-
-    /// The service that draws pictures, when it is fully configured.
-    pub fn image_service(&self) -> Option<AiService> {
-        self.service(&self.image_provider, &self.image_model)
-            .filter(|service| service.provider.draws())
     }
 
     /// The service that generates video clips, when it is fully configured.
@@ -177,8 +173,10 @@ pub enum SceneTextSize {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct VideoScene {
-    /// Path of the picture below the storage of the channel.
+    /// Path of the clip below the storage of the channel.
     pub image: String,
+    /// What the clip was filmed from.
+    pub prompt: String,
     pub seconds: f64,
     pub motion: SceneMotion,
     /// Transition from the scene before; the first scene has none.
@@ -197,6 +195,7 @@ impl Default for VideoScene {
     fn default() -> Self {
         Self {
             image: String::new(),
+            prompt: String::new(),
             seconds: 5.0,
             motion: SceneMotion::default(),
             transition: SceneTransition::default(),
@@ -283,7 +282,7 @@ impl Default for VideoProject {
             id: 0,
             channel_id: 1,
             name: String::new(),
-            seconds: 30.0,
+            seconds: 16.0,
             briefing: String::new(),
             images: Json(Vec::new()),
             scenes: Json(Vec::new()),
@@ -368,6 +367,10 @@ fn validate_scene(scene: &VideoScene) -> Result<(), String> {
 
     if !scene.seconds.is_finite() || scene.seconds <= 0.0 {
         return Err("the length must be positive".to_string());
+    }
+
+    if scene.prompt.chars().count() > MAX_PROMPT_LENGTH {
+        return Err("the description is too long".to_string());
     }
 
     if scene.text.chars().count() > MAX_SCENE_TEXT_LENGTH {

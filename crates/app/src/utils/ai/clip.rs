@@ -19,7 +19,7 @@ const OPENROUTER_HOSTS: [&str; 3] = [
 const MAX_CLIP_BYTES: usize = 500 * 1024 * 1024;
 
 /// What a video model accepts.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ClipModel {
     /// Clip lengths in seconds; empty when the model names none.
     pub durations: Vec<u32>,
@@ -27,6 +27,9 @@ pub struct ClipModel {
     pub resolutions: Vec<String>,
     /// A clip can start from a given picture.
     pub first_frame: bool,
+    /// US dollars per second of video without sound, where the price list
+    /// of the provider names it.
+    pub price_per_second: Option<f64>,
 }
 
 impl ClipModel {
@@ -58,6 +61,16 @@ pub struct ClipRequest {
     pub aspect_ratio: String,
     /// Picture the clip starts from, as a data URL.
     pub first_frame: Option<String>,
+    /// Pictures that guide what the clip shows, such as a logo, as data URLs.
+    pub references: Vec<String>,
+}
+
+/// A finished clip.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Clip {
+    pub video: Vec<u8>,
+    /// What the provider charged for it in US dollars, where it says so.
+    pub cost: Option<f64>,
 }
 
 /// How long to wait for a clip.
@@ -157,6 +170,7 @@ pub async fn clip_model(
     durations.sort_unstable();
 
     Ok(ClipModel {
+        price_per_second: price_per_second(model.get("pricing_skus")),
         durations,
         aspect_ratios: strings(model.get("supported_aspect_ratios")),
         resolutions: strings(model.get("supported_resolutions")),
@@ -164,6 +178,38 @@ pub async fn clip_model(
             .iter()
             .any(|frame| frame == "first_frame"),
     })
+}
+
+/// Reads the price of a second of silent video from the price list of a
+/// model. Lists name it per resolution or in cents; the lowest price for
+/// silent video is the one a clip ordered here is closest to.
+fn price_per_second(skus: Option<&Value>) -> Option<f64> {
+    let skus = skus?.as_object()?;
+    let amount = |value: &Value| {
+        value
+            .as_str()
+            .and_then(|text| text.parse::<f64>().ok())
+            .or_else(|| value.as_f64())
+            .filter(|amount| amount.is_finite() && *amount > 0.0)
+    };
+    let per_second = skus
+        .iter()
+        .filter(|(name, _)| name.starts_with("duration_seconds") && !name.contains("with_audio"))
+        .filter_map(|(_, value)| amount(value))
+        .reduce(f64::min);
+
+    per_second
+        .or_else(|| {
+            skus.iter()
+                .filter(|(name, _)| name.starts_with("duration_seconds"))
+                .filter_map(|(_, value)| amount(value))
+                .reduce(f64::min)
+        })
+        .or_else(|| {
+            skus.get("cents_per_second_output")
+                .and_then(amount)
+                .map(|cents| cents / 100.0)
+        })
 }
 
 /// Orders a clip, waits until it is made and returns the video file.
@@ -176,7 +222,7 @@ pub async fn generate_clip(
     clip: &ClipRequest,
     patience: ClipPatience,
     on_progress: impl Fn(f64),
-) -> Result<Vec<u8>, AiError> {
+) -> Result<Clip, AiError> {
     only_openrouter(service)?;
 
     let mut body = json!({
@@ -209,6 +255,16 @@ pub async fn generate_clip(
             "image_url": {"url": frame},
             "frame_type": "first_frame",
         }]);
+    }
+
+    if !clip.references.is_empty() {
+        let references: Vec<Value> = clip
+            .references
+            .iter()
+            .map(|url| json!({"type": "image_url", "image_url": {"url": url}}))
+            .collect();
+
+        body["input_references"] = json!(references);
     }
 
     let request = AI_CLIENT
@@ -255,7 +311,16 @@ pub async fn generate_clip(
         }
 
         match status.get("status").and_then(Value::as_str) {
-            Some("completed") => return download(service, endpoints, &status).await,
+            Some("completed") => {
+                return Ok(Clip {
+                    video: download(service, endpoints, &status).await?,
+                    cost: status
+                        .get("usage")
+                        .and_then(|usage| usage.get("cost"))
+                        .and_then(Value::as_f64)
+                        .filter(|cost| cost.is_finite() && *cost >= 0.0),
+                });
+            }
             Some(ended @ ("failed" | "cancelled" | "expired")) => {
                 let reason = status
                     .get("error")
@@ -336,6 +401,7 @@ mod tests {
             aspect_ratios: vec!["16:9".to_string()],
             resolutions: vec!["480p".to_string(), "720p".to_string()],
             first_frame: true,
+            price_per_second: Some(0.2),
         }
     }
 
@@ -345,6 +411,7 @@ mod tests {
             seconds: Some(8),
             aspect_ratio: "16:9".to_string(),
             first_frame: Some("data:image/jpeg;base64,QUJD".to_string()),
+            references: vec!["data:image/png;base64,TE9HTw==".to_string()],
         }
     }
 
@@ -361,7 +428,9 @@ mod tests {
         let server = TestServer::start(vec![Reply::json(json!({"data": [
             {"id": "other/model", "supported_durations": [5]},
             {"id": "maker/video-1", "supported_durations": [8, 4], "supported_aspect_ratios": ["16:9"],
-             "supported_resolutions": ["720p"], "supported_frame_images": ["first_frame", "last_frame"]}
+             "supported_resolutions": ["720p"], "supported_frame_images": ["first_frame", "last_frame"],
+             "pricing_skus": {"duration_seconds_with_audio": "0.40", "duration_seconds_without_audio": "0.20",
+                              "duration_seconds_without_audio_4k": "0.40"}}
         ]}))])
         .await;
 
@@ -369,6 +438,15 @@ mod tests {
 
         assert_eq!(model.durations, vec![4, 8]);
         assert!(model.first_frame);
+        assert_eq!(model.price_per_second, Some(0.2));
+        assert_eq!(
+            price_per_second(Some(&json!({"cents_per_second_output": 15}))),
+            Some(0.15)
+        );
+        assert_eq!(
+            price_per_second(Some(&json!({"video_tokens": "0.01"}))),
+            None
+        );
         assert_eq!(server.requests()[0].path, "/videos/models");
 
         let mut unknown = service();
@@ -383,7 +461,7 @@ mod tests {
         let server = TestServer::start(vec![
             Reply::json(json!({"id": "job-1", "polling_url": "{origin}/videos/job-1"})),
             Reply::json(json!({"status": "in_progress", "progress": 40})),
-            Reply::json(json!({"status": "completed",
+            Reply::json(json!({"status": "completed", "usage": {"cost": 1.6},
                 "unsigned_urls": ["{origin}/videos/job-1/content?index=0"]})),
             Reply {
                 status: StatusCode::OK,
@@ -408,7 +486,12 @@ mod tests {
         let requests = server.requests();
         let order: Value = serde_json::from_str(&requests[0].body).unwrap();
 
-        assert_eq!(clip, b"clip-bytes");
+        assert_eq!(clip.video, b"clip-bytes");
+        assert_eq!(clip.cost, Some(1.6));
+        assert_eq!(
+            order["input_references"][0]["image_url"]["url"],
+            "data:image/png;base64,TE9HTw=="
+        );
         assert_eq!(*heard.lock().unwrap(), vec![0.4]);
         assert_eq!(requests.len(), 4);
         assert_eq!(requests[0].path, "/videos");

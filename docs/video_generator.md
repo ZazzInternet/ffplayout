@@ -1,81 +1,84 @@
 ## Video Generator
 
-The video generator turns pictures into a short video: an offer of the week, a
-seasonal campaign, an announcement. The result is a normal media file of the
-channel. It is added to playlists and scheduled like an uploaded video, and it
-plays for as long as a playlist uses it.
+The video generator has an AI video model film a short video from a
+description: "a monkey in a network operations centre, watching the network
+on a wall of screens". The result is a normal media file of the channel. It
+is added to playlists and scheduled like an uploaded video, and it plays for
+as long as a playlist uses it.
 
 Open **Media** in the web frontend and choose the tab **Video generator**.
 
-### Creating a video
+### Describing the video
 
 **Create video** asks for what the video shows:
 
 - **Name**: also the name of the file.
-- **Pictures**: **My own pictures** (JPG, PNG or WebP, dropped from the
-  computer), **Text only**, or **Video by AI**. Own pictures are shown in their order; one
-  whose shape differs from the video, for example an upright one, is shown
-  complete on a blurred copy of itself. See below for videos from text alone
-  and for videos filmed by an AI model.
-- **What is the video about?**: the offer in plain words. Prices, dates and
-  phone numbers are taken exactly from this text and from the pictures.
-- **Length**: 15, 30 or 60 seconds, or any length from 5 seconds to 10 minutes.
+- **What should the video show?**: the scene in plain words: who, where, what
+  happens.
+- **Reference pictures** (optional): up to four pictures, such as a logo, a
+  banner or a product. The video model receives them with every clip. Say in
+  the description how they are used, for example "our logo from picture 1 on
+  the wall screen". Not every video model accepts reference pictures; one
+  that does not rejects the order, which is not charged, and the page shows
+  the answer of the provider.
+- **Length**: the model films clips of a few seconds. A longer video is made
+  of several clips, at most six at once. The page says how many clips the
+  chosen length needs and about what they cost.
 - **Sound**: an AI narration (with music, if wanted), an own recording, music
-  only, or no sound. Music that was sent once is kept for the next videos of
-  the channel.
+  only, or no sound. The clips themselves are filmed without sound. Music
+  that was sent once is kept for the next videos of the channel.
 
-With an AI service for the script, the service looks at the pictures and the
-description and writes the scenes: which picture is shown for how long, the
-short text on it and the narration. Without one, every picture is shown for
-the same time and the texts are written by hand in the next step.
+With an AI service for the **script**, it plans the clips from the
+description, with the reference pictures in view, and writes the narration.
+Without one, every clip is ordered with the description as written, and the
+narration text is typed in the studio.
 
-### Videos from text alone
+Filming takes a few minutes per clip. Without reference pictures, and where
+the model can start a clip from a picture, each clip starts from the last
+picture of the one before, so they join without a jump.
 
-With **Text only** no picture is needed. The description is the message: the
-script splits it into three to six scenes, each a short text in the middle of
-the picture, and the narration speaks it.
+### The studio
 
-- With an AI service for **pictures**, a background is drawn for every scene
-  from a description the script writes. The backgrounds carry no text; the
-  texts of the video are always set by ffplayout, so prices and dates appear
-  exactly as written.
-- Without one, every scene gets a coloured background.
-- Without an AI service for the script, every sentence of the description
-  becomes one scene, and the narration speaks the description as written.
+When the clips are filmed, the studio shows the video and its scenes, one per
+clip. Here the video is changed and completed before it is used:
 
-Creating such a video again makes new backgrounds. Asking for a change in the
-second step keeps them.
+- **Texts** on a scene, their position, size and colour, the **order** of the
+  scenes and **removing** a scene cost nothing. **Update the video** puts the
+  video together again from the same clips. Texts are set by ffplayout, so a
+  price or a phone number appears exactly as typed; video models do not write
+  reliably, and a description should not ask for text in the picture.
+- **Film again** on a scene films that one clip anew from a changed
+  description.
+- **Add a scene** films one more clip from a description and puts it at the
+  end or before a scene.
+- **Ask the AI for a change** takes a wish in plain words, such as "add a
+  closing scene with the logo". The AI service for the script decides which
+  scenes stay and which are filmed, and only those are filmed. It needs that
+  service.
+- **Film whole video again** in the first step replaces all scenes.
 
-### Videos by AI
+A video has at most twelve scenes. A clip that was removed or replaced was
+paid for and cannot be brought back.
 
-With **Video by AI** a video model films what the description says, for
-example "a monkey in a network operations centre, watching the network on a
-wall of screens". It needs the AI service for **video**.
+When filming fails halfway, for example because the provider rejects a clip,
+the clips that were finished stay with the project, and the page shows the
+reason the provider gave.
 
-- The model makes clips of a few seconds. A longer video is made of several
-  clips, at most six; the page says how many the chosen length needs. Where
-  the model can start a clip from a picture, each clip starts from the last
-  picture of the one before, so they join without a jump.
-- With an AI service for the script, it plans the clips from the description
-  and, when wanted, writes the narration. Without one, every clip is ordered
-  with the description as written.
-- Filming takes a few minutes per clip, and every clip is charged by the
-  provider per second of video. A clip that was ordered is not ordered twice.
-- The clips carry no sound of their own; narration and music are added like
-  in any other video. Texts are put on the clips in the second step and set
-  by ffplayout. Video models do not write reliably, so a description should
-  not ask for text in the picture.
-- Changing a text, a time or the sound renders the video again from the same
-  clips. Only **Create video again** films new clips.
+### Costs
 
-The second step shows the finished video. Texts and times can be corrected
-there, and **More options per scene** offers the position, size and colour of
-a text, the movement of the picture and the transition. **Update the video**
-renders it again. **Ask the AI for a change** takes a wish in plain words,
-such as "shorter texts" or "start with the price".
+Video models charge per second of video. The generator notes what the
+provider charged for every clip:
 
-A narration that is longer than the video is cut off at its end; the page says
-so and offers to make the video longer.
+- the studio shows the **cost of the video** so far, including clips that
+  were replaced or removed, and the **cost of the month** for the channel;
+- the list of videos shows the cost of each;
+- before filming, the page shows about what the clips will cost, from the
+  price list of the provider.
+
+Where the provider names no cost for a clip, it is computed from the price
+list. Amounts are in US dollars. The script and the narration are charged
+separately by their providers and are not part of these amounts. The costs of
+a month stay when a project is deleted.
 
 ### Where the video is stored
 
@@ -87,59 +90,54 @@ To put it on air, add the file to a playlist in the player. For a campaign
 with an end, schedule a playlist in the
 [calendar](/docs/playlist_calendar.md).
 
-Rendering a video again replaces its file in one step, so a playlist that
-uses it plays the new version the next time the file starts.
+Updating a video replaces its file in one step, so a playlist that uses it
+plays the new version the next time the file starts.
 
 The project of a video stays in the list of the generator, so it can be
-changed and rendered again. Deleting a project removes its pictures and its
-narration; the rendered video stays in the media files. The pictures of a
-project are stored in `video-generator/projects/<id>/`, the music of the
-channel in `video-generator/music/`. Music placed in that folder with the
-media browser is offered as well.
+changed and extended later. Deleting a project removes its clips, reference
+pictures and narration; the finished video stays in the media files. The
+files of a project are stored in `video-generator/projects/<id>/`, the music
+of the channel in `video-generator/music/`. Music placed in that folder with
+the media browser is offered as well.
 
 ### Who can use it
 
-Every user with access to a channel can create videos for it. The AI services
-are set up by a global administrator.
+Every user with access to a channel can create videos for it, and so spend
+on the AI services. The services are set up by a global administrator.
 
 ### AI services
 
 A global administrator sets them up under **System → AI services**. Each
 function has its own provider and model:
 
-| Function  | What it does                                            | Providers                     |
-| --------- | ------------------------------------------------------- | ----------------------------- |
-| Script    | Looks at the pictures and writes scenes, texts, narration | Anthropic, OpenAI, OpenRouter |
-| Narration | Speaks the narration text                               | OpenAI, OpenRouter            |
-| Pictures  | Draws the backgrounds of videos made from text alone    | OpenAI, OpenRouter            |
-| Video     | Films the clips of videos made by AI                    | OpenRouter                    |
+| Function  | What it does                                               | Providers                     |
+| --------- | ---------------------------------------------------------- | ----------------------------- |
+| Video     | Films the clips                                            | OpenRouter                    |
+| Script    | Plans the scenes, writes the narration, reads wishes       | Anthropic, OpenAI, OpenRouter |
+| Narration | Speaks the narration text                                  | OpenAI, OpenRouter            |
 
-The model of the script must accept images. **List models** asks the provider
-for its models with the stored key.
+Only **Video** is needed. The model of the script must accept images.
+**List models** asks the provider for its models with the stored key.
 
 The API keys are stored in the database of ffplayout, like the password of the
 mail server. They are never sent to the browser; the page only shows whether a
-key is stored. The keys are not part of `--dump-config`/`--import-config`.
+key is stored. The keys, the projects and the costs are not part of
+`--dump-config`/`--import-config`.
 
-When someone asks for a script, small copies of the pictures, the description
-and the name of the video are sent to the provider of the script. When someone
-asks for a narration, its text is sent to the provider of the narration. For
-a video from text alone, the descriptions of its backgrounds are sent to the
-provider of the pictures.
-Nothing is sent before that. Each request is charged by the provider.
-
-Every video is put together on the server by FFmpeg. Only **Video by AI**
-has an AI service produce moving pictures; its description, and the last
-picture of a clip for the next one, are sent to the provider of the video.
+When someone films, the description and the reference pictures of the video
+are sent to the provider of the video and, when one is set up, to the provider
+of the script. When someone asks for a narration, its text is sent to the
+provider of the narration. Nothing is sent before that.
 
 ### Rendering
 
-A channel renders one video at a time. The render runs with a lower priority
-than the playout, so a channel that is on air keeps the processor it needs.
-A video of 30 seconds in 1080p takes about one minute on a current server.
+A channel films or renders one video at a time. Putting a video together runs
+on the server, by FFmpeg, with a lower priority than the playout, so a channel
+that is on air keeps the processor it needs.
 
 ### API
 
 See the video generator routes in the API documentation: `/api/video/{channel}`
-for projects, `/api/video/{channel}/{id}/script`, `/clips`, `/voice` and `/render` for
-the steps, and `/api/global/ai` for the AI services.
+for projects; `/api/video/{channel}/{id}/clips`, `/scene` and `/revise` for
+filming; `/voice` and `/render` for the narration and the video; and
+`/api/global/ai` for the AI services.

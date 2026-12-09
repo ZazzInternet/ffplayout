@@ -17,31 +17,29 @@ const emit = defineEmits<{ close: [] }>()
 
 /** How the video sounds. */
 type Sound = 'narration' | 'upload' | 'music' | 'silent'
-/** A picture of the video: stored on the server, or still to be sent. */
+/** A reference picture: stored on the server, or still to be sent. */
 type Picture = { key: string; url: string; path?: string; file?: File }
-type Stage = 'pictures' | 'script' | 'clips' | 'voice' | 'render'
+type Stage = 'clips' | 'voice' | 'render'
 
-const LENGTHS = [15, 30, 60]
-const MIN_SECONDS = 5
-const MAX_SECONDS = 600
-const MAX_PICTURES = 20
+const LENGTHS = [8, 16, 30]
+const MIN_SECONDS = 2
+const MAX_SECONDS = 120
+const MAX_PICTURES = 4
 const PICTURE_TYPES = '.jpg,.jpeg,.png,.webp'
 const AUDIO_TYPES = '.mp3,.wav,.m4a,.aac,.ogg,.flac'
-const POLL_MS = 1000
+const POLL_MS = 2000
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const authStore = useAuth()
 const indexStore = useIndex()
 const videos = useVideoProjects()
 
-const step = ref<'brief' | 'working' | 'review'>('brief')
+const step = ref<'brief' | 'working' | 'studio'>('brief')
 const projectId = ref(0)
 const name = ref('')
-const seconds = ref(30)
+const seconds = ref(8)
 const briefing = ref('')
 const pictures = ref<Picture[]>([])
-/** Where the pictures come from: the author, or made from the text alone. */
-const source = ref<'pictures' | 'text' | 'ai'>('pictures')
 const sound = ref<Sound>('silent')
 const voice = ref('')
 const voiceFile = ref<File>()
@@ -50,18 +48,25 @@ const musicFile = ref<File>()
 const musicVolume = ref(0.5)
 const dragging = ref(false)
 
-const stage = ref<Stage>('pictures')
+const stage = ref<Stage>('clips')
 const progress = ref(0)
 const failure = ref('')
 
-// What the review step shows and edits.
+// What the studio shows and edits.
 const result = ref<VideoProject>()
 const scenes = ref<VideoScene[]>([])
 const narration = ref('')
-const wish = ref('')
 const videoUrl = ref('')
 const thumbnails = reactive(new Map<string, string>())
 const detailsOpen = ref(false)
+
+// The forms that film: a new scene, a scene again, a wish.
+const newPrompt = ref('')
+const newPosition = ref(-1)
+const newSeconds = ref(0)
+const refilming = ref(-1)
+const refilmPrompt = ref('')
+const wish = ref('')
 
 let pollTimer: ReturnType<typeof setTimeout> | undefined
 let alive = true
@@ -69,41 +74,13 @@ let alive = true
 const options = computed(() => videos.options)
 const customLength = computed(() => !LENGTHS.includes(seconds.value))
 const stages = computed<Stage[]>(() => {
-    if (source.value === 'ai') {
-        const list: Stage[] = ['clips']
+    const list: Stage[] = ['clips']
 
-        if (sound.value === 'narration' && options.value.voice && options.value.script) list.push('voice')
-
-        list.push('render')
-
-        return list
-    }
-
-    const list: Stage[] = ['pictures']
-
-    if (options.value.script || source.value === 'text') list.push('script')
     if (sound.value === 'narration' && options.value.voice) list.push('voice')
 
     list.push('render')
 
     return list
-})
-/** Why the video cannot be made yet; empty when it can. */
-const problem = computed(() => {
-    if (!name.value.trim()) return t('video.needName')
-    if (source.value === 'pictures' && pictures.value.length === 0) return t('video.needPictures')
-    if (!(seconds.value >= MIN_SECONDS && seconds.value <= MAX_SECONDS)) {
-        return t('video.needLength', { min: MIN_SECONDS, max: MAX_SECONDS })
-    }
-    if (source.value === 'ai' && !options.value.video) return t('video.noVideoService')
-    if ((options.value.script || source.value !== 'pictures') && !briefing.value.trim()) {
-        return t('video.needBriefing')
-    }
-    if (sound.value === 'narration' && !voice.value) return t('video.needVoice')
-    if (sound.value === 'upload' && !voiceFile.value && !hasUploadedVoice.value) return t('video.needAudioFile')
-    if (sound.value === 'music' && !music.value && !musicFile.value) return t('video.needMusic')
-
-    return ''
 })
 /** The spoken track of the project is a recording someone uploaded. */
 const hasUploadedVoice = computed(() => {
@@ -111,16 +88,41 @@ const hasUploadedVoice = computed(() => {
 
     return Boolean(audio?.voice_file && !audio.spoken_narration)
 })
-/** How many clips the AI model films for the chosen length, and how long each is. */
-const clipPlan = computed(() => {
-    const offered = options.value.clip_seconds.filter((length) => length <= Math.ceil(seconds.value))
-    const each = offered.length ? Math.max(...offered) : Math.min(...options.value.clip_seconds, Infinity)
+/** Why the video cannot be filmed yet; empty when it can. */
+const problem = computed(() => {
+    if (!options.value.video) return t('video.noVideoService')
+    if (!name.value.trim()) return t('video.needName')
+    if (!briefing.value.trim()) return t('video.needBriefing')
+    if (!(seconds.value >= MIN_SECONDS && seconds.value <= MAX_SECONDS)) {
+        return t('video.needLength', { min: MIN_SECONDS, max: MAX_SECONDS })
+    }
+    if (sound.value === 'narration' && !voice.value) return t('video.needVoice')
+    if (sound.value === 'upload' && !voiceFile.value && !hasUploadedVoice.value) return t('video.needAudioFile')
+    if (sound.value === 'music' && !music.value && !musicFile.value) return t('video.needMusic')
 
-    if (!Number.isFinite(each) || each <= 0) return { count: 0, each: 0 }
+    return ''
+})
+/** The clip length the model films for a wanted length. */
+function clipLength(wanted: number) {
+    const offered = options.value.clip_seconds
+
+    if (offered.length === 0) return 0
+
+    const fitting = offered.filter((length) => length <= Math.ceil(wanted))
+
+    return fitting.length ? Math.max(...fitting) : Math.min(...offered)
+}
+/** How many clips the model films for the chosen length, and how long each is. */
+const clipPlan = computed(() => {
+    const each = clipLength(seconds.value)
+
+    if (!each) return { count: 0, each: 0 }
 
     return { count: Math.min(options.value.max_clips, Math.max(1, Math.ceil(seconds.value / each))), each }
 })
-const sceneTotal = computed(() => scenes.value.reduce((sum, scene) => sum + (Number(scene.seconds) || 0), 0))
+const longestClip = computed(() => Math.max(0, ...options.value.clip_seconds))
+const sceneLength = computed(() => newSeconds.value || longestClip.value)
+const canAddScene = computed(() => scenes.value.length < options.value.max_scenes)
 /** Seconds by which the spoken track is longer than the video. */
 const voiceOverflow = computed(() => {
     const spoken = result.value?.voice_seconds ?? 0
@@ -128,45 +130,44 @@ const voiceOverflow = computed(() => {
 
     return spoken > length + 0.3 ? Math.ceil(spoken - length) : 0
 })
-const reviewChanged = computed(() => {
+/** Texts, order or scenes were changed here and are not in the video yet. */
+const studioChanged = computed(() => {
     const stored = result.value
 
     if (!stored) return false
 
-    return JSON.stringify(scenes.value) !== JSON.stringify(stored.scenes) || narration.value !== stored.audio.narration
+    const references = pictures.value.flatMap((picture) => (picture.path ? [picture.path] : []))
+
+    return (
+        JSON.stringify(scenes.value) !== JSON.stringify(stored.scenes) ||
+        narration.value !== stored.audio.narration ||
+        // What the first step holds: name, reference pictures and sound.
+        name.value.trim() !== stored.name ||
+        JSON.stringify(references) !== JSON.stringify(stored.images) ||
+        pictures.value.some((picture) => picture.file) ||
+        sound.value !== soundOf(stored) ||
+        (sound.value !== 'silent' && music.value !== stored.audio.music) ||
+        (Boolean(stored.audio.music) && musicVolume.value !== stored.audio.music_volume) ||
+        Boolean(musicFile.value || voiceFile.value)
+    )
 })
 
 onMounted(async () => {
     const project = props.project
 
+    voice.value = options.value.voices[0] ?? ''
+
     if (!project) {
-        sound.value = options.value.voice ? 'narration' : options.value.music.length ? 'music' : 'silent'
-        voice.value = options.value.voices[0] ?? ''
-        music.value = sound.value === 'silent' ? '' : (options.value.music[0] ?? '')
+        seconds.value = clipLength(8) || 8
+        sound.value = options.value.voice && options.value.script ? 'narration' : 'silent'
 
         return
     }
 
-    projectId.value = project.id
-    name.value = project.name
-    seconds.value = project.seconds
-    briefing.value = project.briefing
-    // Files the generator made itself mark a video made without own
-    // pictures: clips for a video by AI, pictures for one from text alone.
-    if (project.images.length > 0 && project.images.every((path) => fileName(path).startsWith('generated-'))) {
-        source.value = project.images.every(isClip) ? 'ai' : 'text'
-    } else {
-        pictures.value = project.images.map((path) => ({ key: path, path, url: '' }))
-    }
-    voice.value = project.audio.voice || (options.value.voices[0] ?? '')
-    music.value = project.audio.music
-    musicVolume.value = project.audio.music_volume
-    sound.value = soundOf(project)
-
-    loadThumbnails(project.images)
+    readProject(project)
 
     if (project.scenes.length > 0) {
-        await showReview(project)
+        await showStudio(project)
     }
 })
 
@@ -179,6 +180,21 @@ onBeforeUnmount(() => {
     }
 })
 
+function readProject(project: VideoProject) {
+    projectId.value = project.id
+    name.value = project.name
+    seconds.value = Math.round(project.seconds)
+    briefing.value = project.briefing
+    pictures.value = project.images.map((path) => ({ key: path, path, url: '' }))
+    voice.value = project.audio.voice || (options.value.voices[0] ?? '')
+    music.value = project.audio.music
+    musicVolume.value = project.audio.music_volume
+
+    sound.value = soundOf(project)
+
+    loadThumbnails(project.images)
+}
+
 function soundOf(project: VideoProject): Sound {
     if (project.audio.voice_file) return project.audio.spoken_narration ? 'narration' : 'upload'
     if (project.audio.narration && options.value.voice) return 'narration'
@@ -190,18 +206,25 @@ function errorMessage(error: unknown) {
     return error instanceof Error ? error.message : String(error)
 }
 
-function isClip(path: string) {
-    return path.toLowerCase().endsWith('.mp4')
-}
-
 function fileName(path: string) {
     return path.split('/').pop() ?? path
+}
+
+function money(amount: number) {
+    return new Intl.NumberFormat(locale.value, { style: 'currency', currency: 'USD' }).format(amount)
+}
+
+/** What filming some seconds of video costs by the price list; empty when unknown. */
+function estimate(filmed: number) {
+    const price = options.value.clip_price
+
+    return price && filmed > 0 ? t('video.costEstimate', { cost: money(price * filmed) }) : ''
 }
 
 /** Stored pictures are shown through short-lived links, fetched once. */
 async function loadThumbnails(paths: string[]) {
     for (const path of paths) {
-        if (thumbnails.has(path) || isClip(path)) continue
+        if (thumbnails.has(path)) continue
 
         try {
             thumbnails.set(path, await createFilePreviewUrl(props.channel, path))
@@ -209,10 +232,6 @@ async function loadThumbnails(paths: string[]) {
             // A picture that was removed from the storage shows its name only.
         }
     }
-}
-
-function thumbnail(path: string) {
-    return thumbnails.get(path) ?? pictures.value.find((picture) => picture.path === path)?.url ?? ''
 }
 
 function addPictures(files: FileList | File[] | null | undefined) {
@@ -255,16 +274,6 @@ function removePicture(index: number) {
     if (picture?.file) URL.revokeObjectURL(picture.url)
 }
 
-function movePicture(index: number, offset: number) {
-    const target = index + offset
-
-    if (target < 0 || target >= pictures.value.length) return
-
-    const [picture] = pictures.value.splice(index, 1)
-
-    if (picture) pictures.value.splice(target, 0, picture)
-}
-
 function pickFile(event: Event, target: 'voice' | 'music') {
     const input = event.target as HTMLInputElement
     const file = input.files?.[0]
@@ -277,22 +286,8 @@ function pickFile(event: Event, target: 'voice' | 'music') {
     }
 }
 
-/** Scenes for a video without an AI script: every picture for the same time. */
-function evenScenes(images: string[], length: number): VideoScene[] {
-    return images.map((image) => ({
-        image,
-        seconds: length / images.length,
-        motion: 'zoom_in',
-        transition: 'fade',
-        text: '',
-        text_position: 'bottom',
-        text_size: 'medium',
-        text_color: '#ffffff',
-        text_boxed: false,
-    }))
-}
-
-function draftOf(project: VideoProject | undefined, images: string[]): VideoProjectDraft {
+/** What is stored of a project, with the sound chosen here. */
+function draftOf(project: VideoProject | undefined, images: string[], kept: VideoScene[]): VideoProjectDraft {
     const stored = project?.audio
     const keepsVoice =
         (sound.value === 'narration' && Boolean(stored?.spoken_narration)) ||
@@ -303,8 +298,7 @@ function draftOf(project: VideoProject | undefined, images: string[]): VideoProj
         seconds: seconds.value,
         briefing: briefing.value,
         images,
-        // Scenes of a picture that was removed cannot be rendered any more.
-        scenes: (project?.scenes ?? []).filter((scene) => images.includes(scene.image)),
+        scenes: kept,
         audio: {
             narration: sound.value === 'narration' ? (stored?.narration ?? '') : '',
             voice: voice.value,
@@ -316,120 +310,108 @@ function draftOf(project: VideoProject | undefined, images: string[]): VideoProj
     }
 }
 
-/** Runs all steps from the description to the finished video. */
+/** Sends what was written and chosen in the first step, without filming. */
+async function storeBrief(kept: VideoScene[]): Promise<VideoProject> {
+    const stored = pictures.value.flatMap((picture) => (picture.path ? [picture.path] : []))
+    let project = await videos.save(
+        props.channel,
+        projectId.value,
+        draftOf(result.value ?? props.project, stored, kept),
+    )
+
+    projectId.value = project.id
+
+    for (const picture of pictures.value) {
+        if (!picture.file) continue
+
+        project = await videos.upload(props.channel, project.id, 'image', picture.file)
+        picture.path = project.images[project.images.length - 1]
+        picture.file = undefined
+    }
+
+    if (sound.value !== 'silent' && musicFile.value) {
+        project = await videos.upload(props.channel, project.id, 'music', musicFile.value)
+        music.value = project.audio.music
+        musicFile.value = undefined
+    }
+
+    if (sound.value === 'upload' && voiceFile.value) {
+        project = await videos.upload(props.channel, project.id, 'voice', voiceFile.value)
+        voiceFile.value = undefined
+    }
+
+    loadThumbnails(project.images)
+
+    return project
+}
+
+function startWorking(first: Stage) {
+    step.value = 'working'
+    failure.value = ''
+    progress.value = 0
+    stage.value = first
+}
+
+/** Films the whole video from the description. */
 async function produce() {
     if (problem.value) {
         indexStore.msgAlert('warning', problem.value, 4)
         return
     }
 
-    step.value = 'working'
-    failure.value = ''
-    progress.value = 0
-    stage.value = 'pictures'
+    const replaces = result.value?.scenes.length ?? 0
+
+    if (replaces > 0 && !window.confirm(t('video.filmAgainConfirm', { count: replaces }))) return
+
+    startWorking('clips')
 
     try {
-        // A video from text alone starts without pictures; the server makes
-        // new ones together with the script.
-        const fromText = source.value === 'text'
-        const shown = source.value === 'pictures' ? pictures.value : []
-        const storedPaths = shown.flatMap((picture) => (picture.path ? [picture.path] : []))
-        let project = await videos.save(
-            props.channel,
-            projectId.value,
-            draftOf(result.value ?? props.project, storedPaths),
-        )
+        const project = await storeBrief([])
 
-        projectId.value = project.id
-
-        for (const picture of shown) {
-            if (!picture.file) continue
-
-            project = await videos.upload(props.channel, project.id, 'image', picture.file)
-            picture.path = project.images[project.images.length - 1]
-            picture.file = undefined
-        }
-
-        // The pictures were sent in the order they are shown; keep that
-        // order even when stored and new pictures were mixed.
-        const order = shown.flatMap((picture) => (picture.path ? [picture.path] : []))
-
-        if (sound.value !== 'silent' && musicFile.value) {
-            project = await videos.upload(props.channel, project.id, 'music', musicFile.value)
-            music.value = project.audio.music
-            musicFile.value = undefined
-        }
-
-        if (sound.value === 'upload' && voiceFile.value) {
-            project = await videos.upload(props.channel, project.id, 'voice', voiceFile.value)
-            voiceFile.value = undefined
-        }
-
-        if (JSON.stringify(order) !== JSON.stringify(project.images)) {
-            project = await videos.save(props.channel, project.id, { ...draftOf(project, order) })
-        }
-
-        loadThumbnails(project.images)
-
-        if (source.value === 'ai') {
-            stage.value = 'clips'
-            progress.value = 0
-
-            await videos.generateClips(props.channel, project.id, sound.value === 'narration')
-
-            const status = await waitForRender(project.id)
-
-            if (status.state !== 'done') {
-                throw new Error(status.error || t('video.clipsFailed'))
-            }
-
-            project = await videos.get(props.channel, project.id)
-        } else if (options.value.script || fromText) {
-            stage.value = 'script'
-            project = await videos.writeScript(props.channel, project.id, sound.value === 'narration')
-        } else if (project.scenes.length === 0) {
-            project = await videos.save(props.channel, project.id, {
-                ...draftOf(project, project.images),
-                scenes: evenScenes(project.images, project.seconds),
-            })
-        }
-
-        project = await speakIfNeeded(project)
-        await renderAndShow(project)
+        await videos.generateClips(props.channel, project.id, sound.value === 'narration')
+        await finishFilming(project.id)
     } catch (error) {
-        fail(error)
+        await fail(error)
     }
 }
 
-/** Speaks the narration when its text is new. */
-async function speakIfNeeded(project: VideoProject): Promise<VideoProject> {
+/** Waits for the clips, then speaks the narration and puts the video together. */
+async function finishFilming(id: number) {
+    const status = await waitForJob(id)
+
+    if (status.state !== 'done') {
+        throw new Error(status.error || t('video.clipsFailed'))
+    }
+
+    await speakAndRender(await videos.get(props.channel, id))
+}
+
+async function speakAndRender(project: VideoProject) {
     const audio = project.audio
     const wanted = sound.value === 'narration' && options.value.voice && audio.narration.trim() !== ''
 
-    if (!wanted || (audio.voice_file && audio.spoken_narration === audio.narration)) return project
+    if (wanted && !(audio.voice_file && audio.spoken_narration === audio.narration)) {
+        stage.value = 'voice'
+        project = await videos.speak(props.channel, project.id)
+    }
 
-    stage.value = 'voice'
-
-    return videos.speak(props.channel, project.id)
-}
-
-async function renderAndShow(project: VideoProject) {
     stage.value = 'render'
     progress.value = 0
 
     await videos.render(props.channel, project.id)
 
-    const status = await waitForRender(project.id)
+    const status = await waitForJob(project.id)
 
     if (status.state !== 'done') {
         throw new Error(status.error || t('video.renderFailed'))
     }
 
-    await showReview(await videos.get(props.channel, project.id))
+    await videos.load(props.channel)
+    await showStudio(await videos.get(props.channel, project.id))
     indexStore.msgAlert('success', t('video.ready'), 3)
 }
 
-function waitForRender(id: number): Promise<VideoRenderStatus> {
+function waitForJob(id: number): Promise<VideoRenderStatus> {
     return new Promise((resolve, reject) => {
         const poll = async () => {
             if (!alive) return
@@ -453,21 +435,39 @@ function waitForRender(id: number): Promise<VideoRenderStatus> {
     })
 }
 
-function fail(error: unknown) {
+async function fail(error: unknown) {
     failure.value = errorMessage(error)
-    // What was stored so far is kept, so trying again continues from it.
-    step.value = result.value ? 'review' : 'brief'
-    indexStore.msgAlert('error', failure.value, 8)
+    indexStore.msgAlert('error', failure.value, 10)
+
+    // Clips that were finished before the failure are kept with the project.
+    try {
+        if (projectId.value) {
+            await videos.load(props.channel)
+
+            const project = await videos.get(props.channel, projectId.value)
+
+            if (project.scenes.length > 0) {
+                await showStudio(project)
+                return
+            }
+        }
+    } catch {
+        // The first step is shown below.
+    }
+
+    step.value = 'brief'
 }
 
-async function showReview(project: VideoProject) {
+async function showStudio(project: VideoProject) {
     result.value = project
     scenes.value = project.scenes.map((scene) => ({ ...scene }))
     narration.value = project.audio.narration
     videoUrl.value = ''
-    step.value = 'review'
+    refilming.value = -1
+    newPosition.value = -1
+    step.value = 'studio'
 
-    loadThumbnails(project.images)
+    readProject(project)
 
     if (project.output) {
         try {
@@ -478,69 +478,101 @@ async function showReview(project: VideoProject) {
     }
 }
 
-/** Stores what was changed by hand and renders the video again. */
+/** Stores the texts, the order, the narration and the sound as they are edited. */
+async function storeStudio(): Promise<VideoProject> {
+    const project = await storeBrief(scenes.value)
+    const wanted = sound.value === 'narration' ? narration.value : ''
+
+    if (project.audio.narration === wanted) return project
+
+    return videos.save(props.channel, project.id, {
+        name: project.name,
+        seconds: project.seconds,
+        briefing: project.briefing,
+        images: project.images,
+        scenes: project.scenes,
+        audio: { ...project.audio, narration: wanted },
+    })
+}
+
+/** Puts the video together again with what was changed here. Films nothing. */
 async function applyChanges() {
-    const stored = result.value
+    if (!result.value || scenes.value.length === 0) return
 
-    if (!stored) return
-
-    step.value = 'working'
-    failure.value = ''
+    startWorking(sound.value === 'narration' && options.value.voice ? 'voice' : 'render')
 
     try {
-        const draft = draftOf(stored, stored.images)
-        let project = await videos.save(props.channel, stored.id, {
-            ...draft,
-            scenes: scenes.value,
-            audio: { ...draft.audio, narration: sound.value === 'narration' ? narration.value : '' },
+        await speakAndRender(await storeStudio())
+    } catch (error) {
+        await fail(error)
+    }
+}
+
+function moveScene(index: number, offset: number) {
+    const target = index + offset
+
+    if (target < 0 || target >= scenes.value.length) return
+
+    const [scene] = scenes.value.splice(index, 1)
+
+    if (scene) scenes.value.splice(target, 0, scene)
+}
+
+function removeScene(index: number) {
+    if (scenes.value.length <= 1) return
+    if (!window.confirm(t('video.removeSceneConfirm', { number: index + 1 }))) return
+
+    scenes.value.splice(index, 1)
+}
+
+function openRefilm(index: number) {
+    refilming.value = refilming.value === index ? -1 : index
+    refilmPrompt.value = scenes.value[index]?.prompt ?? ''
+}
+
+/** Films one clip: a new scene, or a scene again from a changed description. */
+async function filmScene(prompt: string, position: number | undefined, replace: boolean, length?: number) {
+    if (!result.value || !prompt.trim()) return
+
+    startWorking('clips')
+
+    try {
+        // Texts and order that were edited here go along.
+        const project = studioChanged.value ? await storeStudio() : result.value
+
+        await videos.filmScene(props.channel, project.id, {
+            prompt,
+            position,
+            replace,
+            seconds: length || undefined,
         })
-
-        project = await speakIfNeeded(project)
-        await renderAndShow(project)
+        newPrompt.value = ''
+        await finishFilming(project.id)
     } catch (error) {
-        fail(error)
+        await fail(error)
     }
 }
 
-/** Lets the AI change the script as wished and renders the video again. */
-async function redo() {
-    const stored = result.value
+/** Lets the AI change the video as wished; it films only what changes. */
+async function revise() {
+    if (!result.value || !wish.value.trim()) return
 
-    if (!stored) return
-
-    step.value = 'working'
-    failure.value = ''
-    stage.value = 'script'
+    startWorking('clips')
 
     try {
-        let project = await videos.writeScript(props.channel, stored.id, sound.value === 'narration', wish.value)
+        const project = studioChanged.value ? await storeStudio() : result.value
 
+        await videos.revise(props.channel, project.id, wish.value)
         wish.value = ''
-        project = await speakIfNeeded(project)
-        await renderAndShow(project)
+        await finishFilming(project.id)
     } catch (error) {
-        fail(error)
+        await fail(error)
     }
-}
-
-/** Makes the video as long as its spoken track. */
-function fitToVoice() {
-    const spoken = result.value?.voice_seconds
-
-    if (!spoken) return
-
-    const length = Math.min(MAX_SECONDS, Math.ceil(spoken + 1))
-    const factor = length / (sceneTotal.value || 1)
-
-    seconds.value = length
-    scenes.value = scenes.value.map((scene) => ({ ...scene, seconds: Math.round(scene.seconds * factor * 10) / 10 }))
-
-    applyChanges()
 }
 </script>
 
 <template>
-    <div class="mx-auto flex w-full max-w-5xl flex-col gap-4 p-4">
+    <div class="mx-auto flex w-full max-w-6xl flex-col gap-4 p-4">
         <div class="flex items-center gap-3">
             <button class="btn btn-sm btn-ghost" :disabled="step === 'working'" @click="emit('close')">
                 <i class="bi-arrow-left" aria-hidden="true" />
@@ -552,20 +584,17 @@ function fitToVoice() {
             </ul>
         </div>
 
-        <!-- Step 1: what the video is about -->
+        <!-- Step 1: what the video shows -->
         <form v-if="step === 'brief'" class="flex flex-col gap-4" @submit.prevent="produce">
-            <div v-if="!options.script" class="alert alert-soft alert-info text-sm">
+            <div v-if="failure" class="alert alert-soft alert-error text-sm">
+                <i class="bi-exclamation-triangle" aria-hidden="true" />
+                <span>{{ failure }}</span>
+            </div>
+
+            <div v-if="!options.video || !options.script" class="alert alert-soft alert-info text-sm">
                 <i class="bi-info-circle" aria-hidden="true" />
                 <span>
-                    {{
-                        t(
-                            source === 'ai'
-                                ? 'video.noScriptServiceAi'
-                                : source === 'text'
-                                  ? 'video.noScriptServiceText'
-                                  : 'video.noScriptService',
-                        )
-                    }}
+                    {{ t(options.video ? 'video.noScriptServiceAi' : 'video.noVideoService') }}
                     <RouterLink v-if="authStore.role === 'global_admin'" :to="{ name: 'settings-ai' }" class="link">
                         {{ t('video.openAiSettings') }}
                     </RouterLink>
@@ -585,57 +614,20 @@ function fitToVoice() {
             </fieldset>
 
             <fieldset class="fieldset">
-                <legend class="fieldset-legend">{{ t('video.source') }}</legend>
-                <div class="join">
-                    <button
-                        type="button"
-                        class="btn join-item btn-sm"
-                        :class="{ 'btn-primary': source === 'pictures' }"
-                        :aria-pressed="source === 'pictures'"
-                        @click="source = 'pictures'"
-                    >
-                        <i class="bi-images" aria-hidden="true" />
-                        {{ t('video.sourcePictures') }}
-                    </button>
-                    <button
-                        type="button"
-                        class="btn join-item btn-sm"
-                        :class="{ 'btn-primary': source === 'text' }"
-                        :aria-pressed="source === 'text'"
-                        @click="source = 'text'"
-                    >
-                        <i class="bi-fonts" aria-hidden="true" />
-                        {{ t('video.sourceText') }}
-                    </button>
-                    <button
-                        type="button"
-                        class="btn join-item btn-sm"
-                        :class="{ 'btn-primary': source === 'ai' }"
-                        :aria-pressed="source === 'ai'"
-                        @click="source = 'ai'"
-                    >
-                        <i class="bi-stars" aria-hidden="true" />
-                        {{ t('video.sourceAi') }}
-                    </button>
-                </div>
-                <p v-if="source === 'text'" class="label whitespace-normal">
-                    {{ t(options.image ? 'video.sourceTextDrawn' : 'video.sourceTextPlain') }}
-                </p>
-                <p v-else-if="source === 'ai' && !options.video" class="label whitespace-normal text-warning">
-                    {{ t('video.noVideoService') }}
-                </p>
-                <p v-else-if="source === 'ai'" class="label whitespace-normal">
-                    {{ t('video.sourceAiHelp') }}
-                    <strong v-if="clipPlan.each">
-                        {{ t('video.clipPlan', { count: clipPlan.count, seconds: clipPlan.each }) }}
-                    </strong>
-                </p>
+                <legend class="fieldset-legend">{{ t('video.briefingAi') }}</legend>
+                <textarea
+                    v-model="briefing"
+                    class="textarea h-28 w-full"
+                    maxlength="4000"
+                    :placeholder="t('video.briefingAiPlaceholder')"
+                />
+                <p class="label whitespace-normal">{{ t('video.briefingHelpAi') }}</p>
             </fieldset>
 
-            <fieldset v-if="source === 'pictures'" class="fieldset">
-                <legend class="fieldset-legend">{{ t('video.pictures') }}</legend>
+            <fieldset class="fieldset">
+                <legend class="fieldset-legend">{{ t('video.references') }}</legend>
                 <label
-                    class="flex cursor-pointer flex-col items-center gap-1 rounded-box border-2 border-dashed p-5 text-center text-sm transition-colors"
+                    class="flex cursor-pointer flex-col items-center gap-1 rounded-box border-2 border-dashed p-4 text-center text-sm transition-colors"
                     :class="
                         dragging
                             ? 'border-primary bg-primary/10'
@@ -645,7 +637,7 @@ function fitToVoice() {
                     @dragleave.prevent="dragging = false"
                     @drop.prevent="dropPictures"
                 >
-                    <i class="bi-images text-3xl text-base-content/50" aria-hidden="true" />
+                    <i class="bi-images text-2xl text-base-content/50" aria-hidden="true" />
                     <span class="font-bold">{{ t('video.dropPictures') }}</span>
                     <span class="text-xs text-base-content/70">{{ t('video.pictureTypes') }}</span>
                     <input
@@ -657,12 +649,13 @@ function fitToVoice() {
                         @change="pickPictures"
                     />
                 </label>
+                <p class="label whitespace-normal">{{ t('video.referencesHelp') }}</p>
 
-                <ul v-if="pictures.length" class="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-6">
+                <ul v-if="pictures.length" class="mt-1 grid grid-cols-2 gap-2 sm:grid-cols-4">
                     <li
                         v-for="(picture, index) in pictures"
                         :key="picture.key"
-                        class="group relative overflow-hidden rounded-box border border-base-content/20 bg-base-200"
+                        class="relative overflow-hidden rounded-box border border-base-content/20 bg-base-200"
                     >
                         <img
                             v-if="picture.url || (picture.path && thumbnails.get(picture.path))"
@@ -674,64 +667,17 @@ function fitToVoice() {
                             {{ fileName(picture.path ?? '') }}
                         </div>
                         <span class="absolute top-1 left-1 badge badge-sm badge-neutral">{{ index + 1 }}</span>
-                        <div class="flex justify-between bg-base-100/90 px-1">
-                            <span>
-                                <button
-                                    type="button"
-                                    class="btn btn-ghost btn-xs"
-                                    :disabled="index === 0"
-                                    :title="t('video.moveEarlier')"
-                                    :aria-label="t('video.moveEarlier')"
-                                    @click="movePicture(index, -1)"
-                                >
-                                    <i class="bi-arrow-left" aria-hidden="true" />
-                                </button>
-                                <button
-                                    type="button"
-                                    class="btn btn-ghost btn-xs"
-                                    :disabled="index === pictures.length - 1"
-                                    :title="t('video.moveLater')"
-                                    :aria-label="t('video.moveLater')"
-                                    @click="movePicture(index, 1)"
-                                >
-                                    <i class="bi-arrow-right" aria-hidden="true" />
-                                </button>
-                            </span>
-                            <button
-                                type="button"
-                                class="btn btn-ghost btn-xs"
-                                :title="t('video.removePicture')"
-                                :aria-label="t('video.removePicture')"
-                                @click="removePicture(index)"
-                            >
-                                <i class="bi-x-lg" aria-hidden="true" />
-                            </button>
-                        </div>
+                        <button
+                            type="button"
+                            class="btn absolute top-1 right-1 btn-circle btn-xs"
+                            :title="t('video.removePicture')"
+                            :aria-label="t('video.removePicture')"
+                            @click="removePicture(index)"
+                        >
+                            <i class="bi-x-lg" aria-hidden="true" />
+                        </button>
                     </li>
                 </ul>
-            </fieldset>
-
-            <fieldset class="fieldset">
-                <legend class="fieldset-legend">
-                    {{ t(source === 'ai' ? 'video.briefingAi' : 'video.briefing') }}
-                </legend>
-                <textarea
-                    v-model="briefing"
-                    class="textarea h-28 w-full"
-                    maxlength="4000"
-                    :placeholder="t(source === 'ai' ? 'video.briefingAiPlaceholder' : 'video.briefingPlaceholder')"
-                />
-                <p class="label whitespace-normal">
-                    {{
-                        t(
-                            source === 'ai'
-                                ? 'video.briefingHelpAi'
-                                : source === 'text'
-                                  ? 'video.briefingHelpText'
-                                  : 'video.briefingHelp',
-                        )
-                    }}
-                </p>
             </fieldset>
 
             <fieldset class="fieldset">
@@ -755,6 +701,11 @@ function fitToVoice() {
                         <span>s</span>
                     </label>
                 </div>
+                <p v-if="clipPlan.each" class="label whitespace-normal">
+                    {{ t('video.clipPlan', { count: clipPlan.count, seconds: clipPlan.each }) }}
+                    <strong>{{ estimate(clipPlan.count * clipPlan.each) }}</strong>
+                </p>
+                <p class="label whitespace-normal">{{ t('video.lengthHelp') }}</p>
             </fieldset>
 
             <fieldset class="fieldset">
@@ -848,9 +799,12 @@ function fitToVoice() {
 
             <div class="flex flex-wrap items-center justify-end gap-3">
                 <span v-if="problem" class="text-sm text-base-content/70">{{ problem }}</span>
+                <button v-if="result?.scenes.length" type="button" class="btn btn-ghost" @click="step = 'studio'">
+                    {{ t('video.backToStudio') }}
+                </button>
                 <button type="submit" class="btn btn-primary" :disabled="Boolean(problem)">
-                    <i class="bi-magic" aria-hidden="true" />
-                    {{ t(result ? 'video.makeAgain' : 'video.make') }}
+                    <i class="bi-stars" aria-hidden="true" />
+                    {{ t(result?.scenes.length ? 'video.makeAgain' : 'video.make') }}
                 </button>
             </div>
         </form>
@@ -875,14 +829,12 @@ function fitToVoice() {
                         "
                         aria-hidden="true"
                     />
-                    {{ t(item === 'script' && source === 'text' ? 'video.stage.scriptText' : `video.stage.${item}`) }}
-                    <span v-if="item === stage && (item === 'render' || item === 'clips')">
-                        {{ Math.round(progress * 100) }}%
-                    </span>
+                    {{ t(`video.stage.${item}`) }}
+                    <span v-if="item === stage && item !== 'voice'">{{ Math.round(progress * 100) }}%</span>
                 </li>
             </ul>
             <progress
-                v-if="stage === 'render' || stage === 'clips'"
+                v-if="stage !== 'voice'"
                 class="progress w-full max-w-md progress-primary"
                 :value="progress"
                 max="1"
@@ -892,7 +844,7 @@ function fitToVoice() {
             </p>
         </div>
 
-        <!-- Step 2: watch, correct, done -->
+        <!-- Step 2: the studio, where the video is changed and completed -->
         <div v-else-if="result" class="flex flex-col gap-4">
             <div v-if="failure" class="alert alert-soft alert-error text-sm">
                 <i class="bi-exclamation-triangle" aria-hidden="true" />
@@ -916,58 +868,93 @@ function fitToVoice() {
                     </p>
                     <p v-if="result.output" class="text-xs text-base-content/70">{{ t('video.onAirHelp') }}</p>
 
+                    <dl class="stats stats-horizontal border border-base-content/20 bg-base-100">
+                        <div class="stat px-4 py-2">
+                            <dt class="stat-title">{{ t('video.cost') }}</dt>
+                            <dd class="stat-value text-xl">{{ money(result.cost) }}</dd>
+                        </div>
+                        <div class="stat px-4 py-2">
+                            <dt class="stat-title">{{ t('video.costMonth') }}</dt>
+                            <dd class="stat-value text-xl">{{ money(options.cost_month) }}</dd>
+                        </div>
+                    </dl>
+                    <p class="text-xs text-base-content/70">{{ t('video.costHelp') }}</p>
+
                     <div v-if="voiceOverflow" class="alert alert-soft alert-warning text-sm">
                         <i class="bi-exclamation-triangle" aria-hidden="true" />
                         <span>{{ t('video.voiceTooLong', { seconds: voiceOverflow }) }}</span>
-                        <button class="btn btn-sm" @click="fitToVoice">{{ t('video.fitToVoice') }}</button>
                     </div>
+
+                    <fieldset v-if="sound === 'narration'" class="fieldset">
+                        <legend class="fieldset-legend">{{ t('video.narration') }}</legend>
+                        <textarea v-model="narration" class="textarea h-24 w-full" maxlength="4000" />
+                    </fieldset>
                 </div>
 
                 <div class="flex flex-col gap-3">
-                    <p class="text-sm text-base-content/70">
-                        {{ t(source === 'ai' ? 'video.reviewHelpAi' : 'video.reviewHelp') }}
-                    </p>
+                    <p class="text-sm text-base-content/70">{{ t('video.reviewHelpAi') }}</p>
 
                     <ol class="flex flex-col gap-2">
                         <li
                             v-for="(scene, index) in scenes"
-                            :key="index"
+                            :key="scene.image"
                             class="flex flex-col gap-2 rounded-box border border-base-content/20 p-2"
                         >
-                            <div class="flex items-center gap-2">
-                                <span
-                                    v-if="isClip(scene.image)"
-                                    class="flex h-12 w-20 shrink-0 items-center justify-center rounded bg-base-200"
-                                    :title="t('video.clipNumber', { number: index + 1 })"
-                                >
-                                    <i class="bi-film text-xl" aria-hidden="true" />
+                            <div class="flex items-start gap-2">
+                                <span class="badge mt-1 shrink-0 badge-neutral">{{ index + 1 }}</span>
+                                <p class="grow text-xs text-base-content/70" :title="scene.prompt">
+                                    <i class="bi-film" aria-hidden="true" />
+                                    {{ t('video.secondsShort', { seconds: Math.round(scene.seconds * 10) / 10 }) }}
+                                    · {{ scene.prompt || t('video.clipNumber', { number: index + 1 }) }}
+                                </p>
+                                <span class="shrink-0 whitespace-nowrap">
+                                    <button
+                                        class="btn btn-ghost btn-xs"
+                                        :disabled="index === 0"
+                                        :title="t('video.moveEarlier')"
+                                        :aria-label="`${t('video.moveEarlier')}: ${index + 1}`"
+                                        @click="moveScene(index, -1)"
+                                    >
+                                        <i class="bi-arrow-up" aria-hidden="true" />
+                                    </button>
+                                    <button
+                                        class="btn btn-ghost btn-xs"
+                                        :disabled="index === scenes.length - 1"
+                                        :title="t('video.moveLater')"
+                                        :aria-label="`${t('video.moveLater')}: ${index + 1}`"
+                                        @click="moveScene(index, 1)"
+                                    >
+                                        <i class="bi-arrow-down" aria-hidden="true" />
+                                    </button>
+                                    <button
+                                        class="btn btn-ghost btn-xs"
+                                        :class="{ 'btn-active': refilming === index }"
+                                        :title="t('video.refilm')"
+                                        :aria-label="`${t('video.refilm')}: ${index + 1}`"
+                                        @click="openRefilm(index)"
+                                    >
+                                        <i class="bi-arrow-repeat" aria-hidden="true" />
+                                    </button>
+                                    <button
+                                        class="btn btn-ghost btn-xs"
+                                        :disabled="scenes.length <= 1"
+                                        :title="t('video.removeScene')"
+                                        :aria-label="`${t('video.removeScene')}: ${index + 1}`"
+                                        @click="removeScene(index)"
+                                    >
+                                        <i class="bi-trash" aria-hidden="true" />
+                                    </button>
                                 </span>
-                                <img
-                                    v-else-if="thumbnail(scene.image)"
-                                    :src="thumbnail(scene.image)"
-                                    :alt="t('video.pictureNumber', { number: index + 1 })"
-                                    class="h-12 w-20 shrink-0 rounded bg-base-200 object-contain"
-                                />
-                                <input
-                                    v-model="scene.text"
-                                    type="text"
-                                    class="input input-sm grow"
-                                    maxlength="200"
-                                    :aria-label="t('video.sceneText', { number: index + 1 })"
-                                    :placeholder="t('video.sceneTextPlaceholder')"
-                                />
-                                <label class="input input-sm w-24 shrink-0">
-                                    <input
-                                        v-model.number="scene.seconds"
-                                        type="number"
-                                        min="1"
-                                        step="0.5"
-                                        :aria-label="t('video.sceneSeconds', { number: index + 1 })"
-                                    />
-                                    <span>s</span>
-                                </label>
                             </div>
-                            <div v-if="detailsOpen" class="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                            <input
+                                v-model="scene.text"
+                                type="text"
+                                class="input input-sm w-full"
+                                maxlength="200"
+                                :aria-label="t('video.sceneText', { number: index + 1 })"
+                                :placeholder="t('video.sceneTextPlaceholder')"
+                            />
+                            <div v-if="detailsOpen" class="grid grid-cols-2 gap-2">
                                 <select
                                     v-model="scene.text_position"
                                     class="select select-xs"
@@ -986,25 +973,6 @@ function fitToVoice() {
                                     <option value="medium">{{ t('video.size.medium') }}</option>
                                     <option value="large">{{ t('video.size.large') }}</option>
                                 </select>
-                                <select v-model="scene.motion" class="select select-xs" :aria-label="t('video.motion')">
-                                    <option value="none">{{ t('video.motions.none') }}</option>
-                                    <option value="zoom_in">{{ t('video.motions.zoom_in') }}</option>
-                                    <option value="zoom_out">{{ t('video.motions.zoom_out') }}</option>
-                                    <option value="pan_left">{{ t('video.motions.pan_left') }}</option>
-                                    <option value="pan_right">{{ t('video.motions.pan_right') }}</option>
-                                </select>
-                                <select
-                                    v-model="scene.transition"
-                                    class="select select-xs"
-                                    :disabled="index === 0"
-                                    :aria-label="t('video.transition')"
-                                >
-                                    <option value="cut">{{ t('video.transitions.cut') }}</option>
-                                    <option value="fade">{{ t('video.transitions.fade') }}</option>
-                                    <option value="slide">{{ t('video.transitions.slide') }}</option>
-                                    <option value="wipe">{{ t('video.transitions.wipe') }}</option>
-                                    <option value="zoom">{{ t('video.transitions.zoom') }}</option>
-                                </select>
                                 <label class="flex items-center gap-2 text-xs">
                                     <input
                                         v-model="scene.text_color"
@@ -1019,25 +987,103 @@ function fitToVoice() {
                                     {{ t('video.textBoxed') }}
                                 </label>
                             </div>
+                            <div v-if="refilming === index" class="flex flex-col gap-2 rounded-box bg-base-200 p-2">
+                                <textarea
+                                    v-model="refilmPrompt"
+                                    class="textarea h-20 w-full textarea-sm"
+                                    maxlength="1500"
+                                    :aria-label="t('video.refilmTitle', { number: index + 1 })"
+                                />
+                                <div class="flex flex-wrap items-center justify-end gap-2">
+                                    <span class="text-xs text-base-content/70">{{ estimate(longestClip) }}</span>
+                                    <button
+                                        class="btn btn-sm btn-primary"
+                                        :disabled="!refilmPrompt.trim() || studioChanged"
+                                        @click="filmScene(refilmPrompt, index, true)"
+                                    >
+                                        <i class="bi-stars" aria-hidden="true" />
+                                        {{ t('video.refilm') }}
+                                    </button>
+                                </div>
+                            </div>
                         </li>
                     </ol>
 
-                    <button class="btn self-start btn-ghost btn-xs" @click="detailsOpen = !detailsOpen">
-                        <i :class="detailsOpen ? 'bi-chevron-up' : 'bi-sliders'" aria-hidden="true" />
-                        {{ t(detailsOpen ? 'video.hideDetails' : 'video.showDetails') }}
-                    </button>
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <button class="btn btn-ghost btn-xs" @click="detailsOpen = !detailsOpen">
+                            <i :class="detailsOpen ? 'bi-chevron-up' : 'bi-sliders'" aria-hidden="true" />
+                            {{ t(detailsOpen ? 'video.hideDetails' : 'video.showDetails') }}
+                        </button>
+                        <button
+                            class="btn btn-sm btn-primary"
+                            :disabled="!studioChanged && Boolean(result.output)"
+                            @click="applyChanges"
+                        >
+                            <i class="bi-arrow-repeat" aria-hidden="true" />
+                            {{ t('video.applyChanges') }}
+                        </button>
+                    </div>
+                    <p v-if="studioChanged" class="text-xs text-warning">{{ t('video.applyFirst') }}</p>
 
-                    <fieldset v-if="sound === 'narration'" class="fieldset">
-                        <legend class="fieldset-legend">{{ t('video.narration') }}</legend>
-                        <textarea v-model="narration" class="textarea h-28 w-full" maxlength="4000" />
+                    <fieldset class="fieldset rounded-box bg-base-200 p-3" :disabled="studioChanged">
+                        <legend class="fieldset-legend">{{ t('video.addScene') }}</legend>
+                        <textarea
+                            v-model="newPrompt"
+                            class="textarea h-20 w-full textarea-sm"
+                            maxlength="1500"
+                            :disabled="!canAddScene"
+                            :placeholder="t('video.scenePromptPlaceholder')"
+                        />
+                        <div class="flex flex-wrap items-center gap-2">
+                            <select
+                                v-model.number="newPosition"
+                                class="select w-auto select-sm"
+                                :aria-label="t('video.scenePosition')"
+                            >
+                                <option :value="-1">{{ t('video.atEnd') }}</option>
+                                <option v-for="(scene, index) in scenes" :key="scene.image" :value="index">
+                                    {{ t('video.beforeScene', { number: index + 1 }) }}
+                                </option>
+                            </select>
+                            <select
+                                v-if="options.clip_seconds.length > 1"
+                                v-model.number="newSeconds"
+                                class="select w-auto select-sm"
+                                :aria-label="t('video.length')"
+                            >
+                                <option :value="0">
+                                    {{ t('video.secondsShort', { seconds: longestClip }) }}
+                                </option>
+                                <option
+                                    v-for="length in options.clip_seconds.filter((item) => item !== longestClip)"
+                                    :key="length"
+                                    :value="length"
+                                >
+                                    {{ t('video.secondsShort', { seconds: length }) }}
+                                </option>
+                            </select>
+                            <span class="grow text-xs text-base-content/70">{{ estimate(sceneLength) }}</span>
+                            <button
+                                class="btn btn-sm btn-primary"
+                                :disabled="!newPrompt.trim() || !canAddScene"
+                                @click="
+                                    filmScene(newPrompt, newPosition < 0 ? undefined : newPosition, false, newSeconds)
+                                "
+                            >
+                                <i class="bi-plus-lg" aria-hidden="true" />
+                                {{ t('video.film') }}
+                            </button>
+                        </div>
+                        <p v-if="!canAddScene" class="label whitespace-normal">
+                            {{ t('video.tooManyScenes', { max: options.max_scenes }) }}
+                        </p>
                     </fieldset>
 
-                    <button class="btn self-end btn-primary btn-sm" :disabled="!reviewChanged" @click="applyChanges">
-                        <i class="bi-arrow-repeat" aria-hidden="true" />
-                        {{ t('video.applyChanges') }}
-                    </button>
-
-                    <fieldset v-if="options.script && source !== 'ai'" class="fieldset rounded-box bg-base-200 p-3">
+                    <fieldset
+                        v-if="options.script"
+                        class="fieldset rounded-box bg-base-200 p-3"
+                        :disabled="studioChanged"
+                    >
                         <legend class="fieldset-legend">{{ t('video.redoTitle') }}</legend>
                         <div class="flex gap-2">
                             <input
@@ -1046,13 +1092,14 @@ function fitToVoice() {
                                 class="input input-sm grow"
                                 maxlength="500"
                                 :placeholder="t('video.wishPlaceholder')"
-                                @keydown.enter.prevent="wish.trim() && redo()"
+                                @keydown.enter.prevent="wish.trim() && revise()"
                             />
-                            <button class="btn btn-sm" :disabled="!wish.trim()" @click="redo">
+                            <button class="btn btn-sm" :disabled="!wish.trim()" @click="revise">
                                 <i class="bi-magic" aria-hidden="true" />
                                 {{ t('video.redo') }}
                             </button>
                         </div>
+                        <p class="label whitespace-normal">{{ t('video.wishHelp') }}</p>
                     </fieldset>
                 </div>
             </div>
