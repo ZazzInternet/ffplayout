@@ -21,7 +21,7 @@ use crate::{
 pub use chat::ChatImage;
 pub use clip::{Clip, ClipModel, ClipPatience, ClipRequest, clip_model, generate_clip};
 pub use script::{RevisionLimits, ScenePlan, ShotPlan, revise_shots, write_shots};
-pub use voice::{OPENAI_VOICES, list_voices, speak};
+pub use voice::{OPENAI_VOICES, Speech, VoiceModel, speak, voice_model};
 
 /// Writing a script with pictures or speaking a long narration takes a while.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(180);

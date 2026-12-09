@@ -89,6 +89,8 @@ pub enum AssetKind {
     Image,
     Voice,
     Music,
+    /// A recording of a voice for the AI narration to speak with.
+    Sample,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -159,9 +161,53 @@ pub fn music_folder() -> String {
     format!("{VIDEO_FOLDER}/music")
 }
 
+/// Folder of the voice recordings of a channel, below the storage. Like
+/// music, a recording is kept for the next videos.
+pub fn sample_folder() -> String {
+    format!("{VIDEO_FOLDER}/voices")
+}
+
 /// Lists the music of a channel as paths below the storage.
 pub async fn list_music(root: &Path) -> Result<Vec<String>, ServiceError> {
-    let folder = music_folder();
+    list_audio(root, music_folder()).await
+}
+
+/// Lists the voice recordings of a channel as paths below the storage.
+pub async fn list_samples(root: &Path) -> Result<Vec<String>, ServiceError> {
+    list_audio(root, sample_folder()).await
+}
+
+/// A voice recording as a data URL for a speech model: its first half
+/// minute, in mono, which is what a model needs to take up a voice.
+pub async fn sample_data_url(root: &Path, sample: &str) -> Result<String, ServiceError> {
+    let ffmpeg = ffmpeg_program()?;
+    let path = stored_file(root, sample)?;
+    let run = Command::new(&ffmpeg)
+        .args(["-hide_banner", "-nostdin", "-loglevel", "error", "-i"])
+        .arg(&path)
+        .args(["-vn", "-t", "30", "-ac", "1", "-ar", "24000"])
+        .args(["-f", "wav", "pipe:1"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    let output = timeout(PICTURE_TIMEOUT, run).await.map_err(|_| {
+        ServiceError::BadRequest("reading the voice recording took too long".into())
+    })??;
+
+    if !output.status.success() || output.stdout.len() < 1_000 {
+        return Err(ServiceError::BadRequest(
+            "the voice recording could not be read".to_string(),
+        ));
+    }
+
+    Ok(format!(
+        "data:audio/wav;base64,{}",
+        STANDARD.encode(&output.stdout)
+    ))
+}
+
+async fn list_audio(root: &Path, folder: String) -> Result<Vec<String>, ServiceError> {
     let (directory, _, _) = norm_abs_path(root, &folder)?;
     let mut entries = match fs::read_dir(&directory).await {
         Ok(entries) => entries,
@@ -210,7 +256,9 @@ pub async fn store_asset(
 ) -> Result<String, ServiceError> {
     let (extensions, limit): (&[&str], usize) = match kind {
         AssetKind::Image => (&IMAGE_EXTENSIONS, MAX_IMAGE_BYTES),
-        AssetKind::Voice | AssetKind::Music => (&AUDIO_EXTENSIONS, MAX_AUDIO_BYTES),
+        AssetKind::Voice | AssetKind::Music | AssetKind::Sample => {
+            (&AUDIO_EXTENSIONS, MAX_AUDIO_BYTES)
+        }
     };
     let clean_name = sanitize(file_name);
     let extension = file_extension(Path::new(&clean_name))
@@ -233,6 +281,7 @@ pub async fn store_asset(
     let folder = match kind {
         AssetKind::Image | AssetKind::Voice => project_folder(project_id),
         AssetKind::Music => music_folder(),
+        AssetKind::Sample => sample_folder(),
     };
     let (directory, _, _) = norm_abs_path(root, &folder)?;
 
@@ -279,7 +328,7 @@ async fn is_readable(path: &Path, kind: AssetKind) -> bool {
             stream.width.is_some_and(|width| width > 0)
                 && stream.height.is_some_and(|height| height > 0)
         }),
-        AssetKind::Voice | AssetKind::Music => probe
+        AssetKind::Voice | AssetKind::Music | AssetKind::Sample => probe
             .audio
             .iter()
             .any(|stream| stream.sample_rate.is_some_and(|rate| rate > 0)),
@@ -1511,6 +1560,16 @@ mod tests {
         // A file that only claims to be audio is refused.
         assert!(not_music.is_err());
         assert_eq!(music, "video-generator/music/Jingle.mp3");
+
+        let sample = store_asset(&root, 1, AssetKind::Sample, "Locutor.mp3", &sound)
+            .await
+            .unwrap();
+        let url = sample_data_url(&root, &sample).await.unwrap();
+
+        assert_eq!(sample, "video-generator/voices/Locutor.mp3");
+        assert_eq!(list_samples(&root).await.unwrap(), vec![sample]);
+        // A WAV file starts with "RIFF", which is "UklGR" in base64.
+        assert!(url.starts_with("data:audio/wav;base64,UklGR"));
 
         fs::write(root.join("video-generator/music/a-theme.WAV"), b"x")
             .await

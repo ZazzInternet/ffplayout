@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-import { createFilePreviewUrl } from '@/composables/fileAccess'
+import { createFilePreviewUrl, downloadFile } from '@/composables/fileAccess'
 import { useAuth } from '@/stores/auth'
 import { useIndex } from '@/stores/index'
 import { useVideoProjects, type VideoProjectDraft } from '@/stores/videoProjects'
@@ -43,6 +43,11 @@ const pictures = ref<Picture[]>([])
 const sound = ref<Sound>('silent')
 const voice = ref('')
 const voiceFile = ref<File>()
+/** How the AI voice speaks, and the recording whose voice it uses. */
+const voiceStyle = ref('')
+const voiceSample = ref('')
+const sampleFile = ref<File>()
+const sampleAllowed = ref(false)
 const music = ref('')
 const musicFile = ref<File>()
 const musicVolume = ref(0.5)
@@ -96,7 +101,10 @@ const problem = computed(() => {
     if (!(seconds.value >= MIN_SECONDS && seconds.value <= MAX_SECONDS)) {
         return t('video.needLength', { min: MIN_SECONDS, max: MAX_SECONDS })
     }
-    if (sound.value === 'narration' && !voice.value) return t('video.needVoice')
+    if (sound.value === 'narration' && !voice.value && !voiceSample.value && !sampleFile.value) {
+        return t('video.needVoice')
+    }
+    if (sound.value === 'narration' && sampleFile.value && !sampleAllowed.value) return t('video.needSampleConsent')
     if (sound.value === 'upload' && !voiceFile.value && !hasUploadedVoice.value) return t('video.needAudioFile')
     if (sound.value === 'music' && !music.value && !musicFile.value) return t('video.needMusic')
 
@@ -119,6 +127,13 @@ const clipPlan = computed(() => {
     if (!each) return { count: 0, each: 0 }
 
     return { count: Math.min(options.value.max_clips, Math.max(1, Math.ceil(seconds.value / each))), each }
+})
+/** The speech model names its languages, and the language of this page is not among them. */
+const languageMissing = computed(() => {
+    const offered = options.value.voice_languages.map((language) => language.toLowerCase().split('-')[0])
+    const wanted = locale.value.toLowerCase().split('-')[0]
+
+    return offered.length > 0 && !offered.includes(wanted)
 })
 const longestClip = computed(() => Math.max(0, ...options.value.clip_seconds))
 const sceneLength = computed(() => newSeconds.value || longestClip.value)
@@ -148,7 +163,8 @@ const studioChanged = computed(() => {
         sound.value !== soundOf(stored) ||
         (sound.value !== 'silent' && music.value !== stored.audio.music) ||
         (Boolean(stored.audio.music) && musicVolume.value !== stored.audio.music_volume) ||
-        Boolean(musicFile.value || voiceFile.value)
+        Boolean(musicFile.value || voiceFile.value || sampleFile.value) ||
+        (sound.value === 'narration' && Boolean(stored.audio.spoken_as) && speaking() !== stored.audio.spoken_as)
     )
 })
 
@@ -158,6 +174,7 @@ onMounted(async () => {
     voice.value = options.value.voices[0] ?? ''
 
     if (!project) {
+        voiceStyle.value = t('video.voiceStyleDefault')
         seconds.value = clipLength(8) || 8
         sound.value = options.value.voice && options.value.script ? 'narration' : 'silent'
 
@@ -187,6 +204,8 @@ function readProject(project: VideoProject) {
     briefing.value = project.briefing
     pictures.value = project.images.map((path) => ({ key: path, path, url: '' }))
     voice.value = project.audio.voice || (options.value.voices[0] ?? '')
+    voiceStyle.value = project.audio.voice_style
+    voiceSample.value = project.audio.voice_sample
     music.value = project.audio.music
     musicVolume.value = project.audio.music_volume
 
@@ -274,12 +293,29 @@ function removePicture(index: number) {
     if (picture?.file) URL.revokeObjectURL(picture.url)
 }
 
-function pickFile(event: Event, target: 'voice' | 'music') {
+/** What the narration is spoken with, as the server notes it. */
+function speaking() {
+    return `${voice.value}\n${voiceStyle.value}\n${voiceSample.value}`
+}
+
+async function download(path: string) {
+    try {
+        await downloadFile(props.channel, path)
+    } catch (error) {
+        indexStore.msgAlert('error', errorMessage(error), 5)
+    }
+}
+
+function pickFile(event: Event, target: 'voice' | 'music' | 'sample') {
     const input = event.target as HTMLInputElement
     const file = input.files?.[0]
 
     if (target === 'voice') {
         voiceFile.value = file
+    } else if (target === 'sample') {
+        sampleFile.value = file
+        sampleAllowed.value = false
+        if (file) voiceSample.value = ''
     } else {
         musicFile.value = file
         if (file) music.value = ''
@@ -304,6 +340,9 @@ function draftOf(project: VideoProject | undefined, images: string[], kept: Vide
             voice: voice.value,
             voice_file: keepsVoice ? (stored?.voice_file ?? '') : '',
             spoken_narration: keepsVoice ? (stored?.spoken_narration ?? '') : '',
+            voice_style: voiceStyle.value.trim(),
+            voice_sample: voiceSample.value,
+            spoken_as: keepsVoice ? (stored?.spoken_as ?? '') : '',
             music: sound.value === 'silent' ? '' : music.value,
             music_volume: musicVolume.value,
         },
@@ -333,6 +372,12 @@ async function storeBrief(kept: VideoScene[]): Promise<VideoProject> {
         project = await videos.upload(props.channel, project.id, 'music', musicFile.value)
         music.value = project.audio.music
         musicFile.value = undefined
+    }
+
+    if (sound.value === 'narration' && sampleFile.value) {
+        project = await videos.upload(props.channel, project.id, 'sample', sampleFile.value)
+        voiceSample.value = project.audio.voice_sample
+        sampleFile.value = undefined
     }
 
     if (sound.value === 'upload' && voiceFile.value) {
@@ -390,7 +435,9 @@ async function speakAndRender(project: VideoProject) {
     const audio = project.audio
     const wanted = sound.value === 'narration' && options.value.voice && audio.narration.trim() !== ''
 
-    if (wanted && !(audio.voice_file && audio.spoken_narration === audio.narration)) {
+    const spoken = audio.voice_file && audio.spoken_narration === audio.narration && audio.spoken_as === speaking()
+
+    if (wanted && !spoken) {
         stage.value = 'voice'
         project = await videos.speak(props.channel, project.id)
     }
@@ -745,6 +792,50 @@ async function revise() {
                             <option v-for="item in options.voices" :key="item" :value="item">{{ item }}</option>
                         </select>
                     </label>
+                    <label
+                        v-if="sound === 'narration' && options.voice_style"
+                        class="flex flex-col gap-1 sm:col-span-2"
+                    >
+                        <span class="text-xs font-bold">{{ t('video.voiceStyle') }}</span>
+                        <textarea v-model="voiceStyle" class="textarea h-16 w-full textarea-sm" maxlength="500" />
+                        <span class="text-xs text-base-content/70">{{ t('video.voiceStyleHelp') }}</span>
+                    </label>
+                    <p v-if="sound === 'narration' && languageMissing" class="text-xs text-warning sm:col-span-2">
+                        {{ t('video.voiceLanguageWarning', { languages: options.voice_languages.join(', ') }) }}
+                    </p>
+                    <div
+                        v-if="sound === 'narration' && options.voice_cloning"
+                        class="flex flex-col gap-1 sm:col-span-2"
+                    >
+                        <span class="text-xs font-bold">{{ t('video.voiceSample') }}</span>
+                        <div class="grid gap-2 sm:grid-cols-2">
+                            <select
+                                v-model="voiceSample"
+                                class="select select-sm w-full"
+                                :aria-label="t('video.voiceSample')"
+                                :disabled="Boolean(sampleFile)"
+                            >
+                                <option value="">
+                                    {{ t(sampleFile ? 'video.musicNew' : 'video.voiceSampleNone') }}
+                                </option>
+                                <option v-for="item in options.samples" :key="item" :value="item">
+                                    {{ fileName(item) }}
+                                </option>
+                            </select>
+                            <input
+                                type="file"
+                                class="file-input file-input-sm w-full"
+                                :accept="AUDIO_TYPES"
+                                :aria-label="t('video.voiceSampleUpload')"
+                                @change="pickFile($event, 'sample')"
+                            />
+                        </div>
+                        <label v-if="sampleFile" class="flex items-start gap-2 text-xs">
+                            <input v-model="sampleAllowed" type="checkbox" class="checkbox mt-0.5 checkbox-xs" />
+                            {{ t('video.voiceSampleConsent') }}
+                        </label>
+                        <span class="text-xs text-base-content/70">{{ t('video.voiceSampleHelp') }}</span>
+                    </div>
                     <label v-if="sound === 'upload'" class="flex flex-col gap-1">
                         <span class="text-xs font-bold">{{ t('video.audioFile') }}</span>
                         <input
@@ -866,7 +957,13 @@ async function revise() {
                         {{ t('video.savedAs') }}
                         <span class="font-mono text-xs break-all">{{ result.output }}</span>
                     </p>
-                    <p v-if="result.output" class="text-xs text-base-content/70">{{ t('video.onAirHelp') }}</p>
+                    <p v-if="result.output" class="flex flex-wrap items-center gap-2 text-xs text-base-content/70">
+                        <button class="btn btn-xs" @click="download(result.output)">
+                            <i class="bi-download" aria-hidden="true" />
+                            {{ t('media.download') }}
+                        </button>
+                        {{ t('video.onAirHelp') }}
+                    </p>
 
                     <dl class="stats stats-horizontal border border-base-content/20 bg-base-100">
                         <div class="stat px-4 py-2">

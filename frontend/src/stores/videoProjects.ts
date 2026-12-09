@@ -4,7 +4,7 @@ import { authFetch } from '@/composables/authFetch'
 
 const jsonHeaders = { 'Content-Type': 'application/json' }
 
-export type VideoAssetKind = 'image' | 'voice' | 'music'
+export type VideoAssetKind = 'image' | 'voice' | 'music' | 'sample'
 
 /** What a client may store of a project; the rest is set by the server. */
 export type VideoProjectDraft = Pick<VideoProject, 'name' | 'seconds' | 'briefing' | 'images' | 'scenes' | 'audio'>
@@ -24,6 +24,10 @@ export const useVideoProjects = defineStore('videoProjects', {
             max_scenes: 12,
             cost_month: 0,
             voices: [],
+            voice_style: false,
+            voice_cloning: false,
+            voice_languages: [],
+            samples: [],
             music: [],
         } as VideoOptions,
         isLoading: false,
@@ -77,8 +81,9 @@ export const useVideoProjects = defineStore('videoProjects', {
             return this.keep(project)
         },
 
-        async remove(channel: number, id: number) {
-            await authFetch(`/api/video/${channel}/${id}`, { method: 'DELETE' })
+        /** Deletes a project; asked to, also the video that was made from it. */
+        async remove(channel: number, id: number, removeVideo = false) {
+            await authFetch(`/api/video/${channel}/${id}?remove_video=${removeVideo}`, { method: 'DELETE' })
 
             this.projects = this.projects.filter((project) => project.id !== id)
         },

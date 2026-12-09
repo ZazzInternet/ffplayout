@@ -389,6 +389,7 @@ export default {
         importConfirm: '导入',
     },
     media: {
+        download: '下载',
         uploadDone: '完成...',
         notExists: '存储文件夹不存在。',
         create: '创建文件夹',
@@ -1040,6 +1041,20 @@ export default {
         openPlayer: '打开播放器',
     },
     video: {
+        needSampleConsent: '请确认您有权使用录音中的声音。',
+        voiceSampleHelp: '10 到 30 秒、单人清晰讲话且没有音乐的录音。录音会保留，供本频道以后的视频使用。',
+        voiceSampleConsent: '这是我本人的声音，或说话者已允许我复制其声音。',
+        voiceSampleUpload: '发送声音录音',
+        voiceSampleNone: '否：使用上面选择的声音',
+        voiceSample: '使用录音中的声音朗读（可选）',
+        voiceLanguageWarning:
+            '语音模型列出的语言为：{languages}。本页面的语言不在其中，旁白可能带有外国口音。管理员可以选择其他模型。',
+        voiceStyleHelp: '写明需要的语言和口音，以及语气。这可以纠正外国口音。',
+        voiceStyleDefault: '请用清晰自然的普通话朗读，语气温暖友好，像广告播音员一样。',
+        voiceStyle: '声音的说话方式',
+        removeVideoWarning: '使用此文件的播放列表将找不到它。',
+        removeVideo: '同时删除已完成的视频',
+        keepVideo: '在媒体文件中保留已完成的视频',
         wishHelp: 'AI 会决定哪些场景需要更改，并只拍摄这些场景。每个新片段都会计费。',
         tooManyScenes: '一个视频最多有 {max} 个场景。',
         removeSceneConfirm: '移除场景 {number}？它的片段已经付费，且无法恢复。',
@@ -1084,7 +1099,7 @@ export default {
         file: '文件',
         open: '打开',
         delete: '删除视频项目',
-        deleteConfirm: '删除项目“{name}”及其图片？\n已生成的视频会保留在媒体文件中。',
+        deleteConfirm: '删除项目“{name}”及其片段和参考图片？',
         deleted: '视频项目已删除。',
         state: {
             rendering: '生成中',

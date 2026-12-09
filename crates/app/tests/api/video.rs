@@ -235,7 +235,8 @@ async fn ai_settings_are_for_admins_and_never_return_keys() {
         before,
         json!({"script": false, "voice": false, "video": false, "clip_seconds": [],
             "clip_price": null, "max_clips": 6, "max_scenes": 12, "cost_month": 0.0,
-            "voices": [], "music": []})
+            "voices": [], "voice_style": false, "voice_cloning": false, "voice_languages": [],
+            "samples": [], "music": []})
     );
 
     for invalid in [
@@ -546,4 +547,41 @@ async fn uploaded_picture_is_rendered_into_a_media_file_of_the_channel() {
     assert_eq!(deleted.status(), StatusCode::OK);
     assert!(video.is_file());
     assert!(!fixture.root.join("storage").join(&image).exists());
+
+    // Asked to, deleting a project deletes its video as well.
+    let again = json_body(
+        send(
+            &fixture,
+            video_request(
+                "POST",
+                "/api/video/1",
+                &user,
+                Some(json!({"name": "Oferta: 100% fibra", "seconds": 5})),
+            ),
+        )
+        .await,
+    )
+    .await;
+    let again_id = again["id"].as_i64().unwrap();
+
+    sqlx::query("UPDATE video_projects SET output = $1 WHERE id = $2")
+        .bind(output)
+        .bind(again_id)
+        .execute(&fixture.state.pool)
+        .await
+        .unwrap();
+
+    let deleted = send(
+        &fixture,
+        video_request(
+            "DELETE",
+            &format!("/api/video/1/{again_id}?remove_video=true"),
+            &user,
+            None,
+        ),
+    )
+    .await;
+
+    assert_eq!(deleted.status(), StatusCode::OK);
+    assert!(!video.exists());
 }

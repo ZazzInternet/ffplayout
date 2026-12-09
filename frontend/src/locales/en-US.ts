@@ -402,6 +402,7 @@ export default {
         importConfirm: 'Import',
     },
     media: {
+        download: 'Download',
         uploadDone: 'Done...',
         notExists: 'The storage folder does not exist.',
         create: 'Create Folder',
@@ -1069,6 +1070,21 @@ export default {
         openPlayer: 'Open the player',
     },
     video: {
+        needSampleConsent: 'Confirm that you may use the voice of the recording.',
+        voiceSampleHelp:
+            '10 to 30 seconds of one person speaking clearly, without music. A recording is kept for the next videos of this channel.',
+        voiceSampleConsent: 'This is my own voice, or I have the permission of the person speaking to copy it.',
+        voiceSampleUpload: 'Send a recording of the voice',
+        voiceSampleNone: 'No: use the voice chosen above',
+        voiceSample: 'Speak with the voice of a recording (optional)',
+        voiceLanguageWarning:
+            'The speech model lists these languages: {languages}. The language of this page is not among them, so the narration may have a foreign accent. An administrator can choose another model.',
+        voiceStyleHelp: 'Name the language and the accent you want, and the tone. This is what fixes a foreign accent.',
+        voiceStyleDefault: 'Speak in clear, natural English, in the warm and friendly tone of a commercial announcer.',
+        voiceStyle: 'How the voice speaks',
+        removeVideoWarning: 'A playlist that uses this file will miss it.',
+        removeVideo: 'Delete the finished video as well',
+        keepVideo: 'Keep the finished video in the media files',
         wishHelp: 'The AI decides which scenes change and films only those. Each new clip is charged.',
         tooManyScenes: 'A video has at most {max} scenes.',
         removeSceneConfirm: 'Remove scene {number}? Its clip was already paid for and cannot be brought back.',
@@ -1120,8 +1136,7 @@ export default {
         file: 'File',
         open: 'Open',
         delete: 'Delete video project',
-        deleteConfirm:
-            'Delete the project “{name}” with its pictures?\nA video that was already rendered stays in the media files.',
+        deleteConfirm: 'Delete the project “{name}” with its clips and reference pictures?',
         deleted: 'Video project deleted.',
         state: {
             rendering: 'rendering',

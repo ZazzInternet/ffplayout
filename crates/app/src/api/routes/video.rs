@@ -19,14 +19,15 @@ use crate::{
     player::controller::ChannelManager,
     utils::{
         ai::{
-            AiEndpoints, AiFunction, AiModel, ClipPatience, clip_model, list_models, list_voices,
-            required_service, speak,
+            AiEndpoints, AiFunction, AiModel, ClipPatience, Speech, clip_model, list_models,
+            required_service, speak, voice_model,
         },
         errors::ServiceError,
         video::{
             AssetKind, ClipJob, ClipServices, MAX_CLIPS, MAX_SCENES, RenderFormat, RenderStatus,
-            forget_render, list_music, media_seconds, project_folder, remove_project_files,
-            render_status, start_clips, start_render, store_asset, stored_file,
+            forget_render, list_music, list_samples, media_seconds, project_folder,
+            remove_project_files, render_status, sample_data_url, start_clips, start_render,
+            store_asset, stored_file,
         },
     },
 };
@@ -121,8 +122,24 @@ pub struct VideoOptions {
     /// What the clips of this channel have cost this month, in US dollars.
     cost_month: f64,
     voices: Vec<String>,
+    /// The speech model follows instructions on how to speak.
+    voice_style: bool,
+    /// The speech model can speak with the voice of a recording.
+    voice_cloning: bool,
+    /// Languages the provider documents for the speech model; empty when it
+    /// names none.
+    voice_languages: Vec<String>,
+    /// Voice recordings of the channel as paths below its storage.
+    samples: Vec<String>,
     /// Music of the channel as paths below its storage.
     music: Vec<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct DeleteQuery {
+    /// Delete the rendered video of the project as well.
+    remove_video: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -398,10 +415,10 @@ pub async fn get_video_options(
     let voices = match &voice_service {
         // A provider that is unreachable must not block the generator; the
         // narration then reports the problem when it is asked for.
-        Some(service) => list_voices(service, &AiEndpoints::default())
+        Some(service) => voice_model(service, &AiEndpoints::default())
             .await
             .unwrap_or_default(),
-        None => Vec::new(),
+        None => Default::default(),
     };
 
     let root = storage_root(&state, channel).await?;
@@ -424,7 +441,11 @@ pub async fn get_video_options(
         max_clips: MAX_CLIPS,
         max_scenes: MAX_SCENES,
         cost_month: handles::select_video_cost_of_month(&state.pool, channel).await?,
-        voices,
+        voices: voices.voices,
+        voice_style: voices.style,
+        voice_cloning: voices.cloning,
+        voice_languages: voices.languages,
+        samples: list_samples(&root).await?,
         music: list_music(&root).await?,
     }))
 }
@@ -543,21 +564,26 @@ pub async fn update_video_project(
 
 /// **Delete a video project**
 ///
-/// Removes the project with its pictures and audio. A video that was
-/// rendered from it stays in the media of the channel.
+/// Removes the project with its clips, pictures and narration. The video
+/// that was rendered from it stays in the media of the channel, unless
+/// `remove_video=true` asks to delete that file as well; playlists that use
+/// it then miss it.
 ///
 /// ```BASH
-/// curl -X DELETE http://127.0.0.1:8787/api/video/1/3 -H 'Authorization: Bearer <TOKEN>'
+/// curl -X DELETE 'http://127.0.0.1:8787/api/video/1/3?remove_video=true' \
+/// -H 'Authorization: Bearer <TOKEN>'
 /// ```
 pub async fn delete_video_project(
     State(state): State<AppState>,
     Path((channel, id)): Path<(i32, i32)>,
+    Query(query): Query<DeleteQuery>,
     user: AuthUser,
     details: AuthDetails<Role>,
 ) -> Result<&'static str, ServiceError> {
     authorize(&user, &details, channel)?;
 
     let root = storage_root(&state, channel).await?;
+    let project = project_of(&state, channel, id).await?;
     let result = handles::delete_video_project(&state.pool, channel, id).await?;
 
     if result.rows_affected() != 1 {
@@ -567,15 +593,23 @@ pub async fn delete_video_project(
     forget_render(channel, id);
     remove_project_files(&root, id).await?;
 
+    if query.remove_video && !project.output.is_empty() {
+        // A video that was already moved or deleted by hand is not an error.
+        if let Ok(video) = stored_file(&root, &project.output) {
+            tokio::fs::remove_file(video).await?;
+        }
+    }
+
     Ok("Delete Success")
 }
 
 /// **Add a picture or an audio file to a video project**
 ///
 /// `kind` is `image` (a reference picture for the video model, such as a
-/// logo), `voice` (a recording that replaces the narration) or
-/// `music`. Music is kept for all videos of the channel. The file is sent as
-/// the multipart field `file`.
+/// logo), `voice` (a recording that replaces the narration), `sample` (a
+/// recording of a voice for the AI narration to speak with) or `music`.
+/// Music and voice recordings are kept for all videos of the channel. The
+/// file is sent as the multipart field `file`.
 ///
 /// ```BASH
 /// curl -X POST 'http://127.0.0.1:8787/api/video/1/3/asset?kind=image' \
@@ -625,6 +659,7 @@ pub async fn add_video_asset(
             project.audio.spoken_narration.clear();
         }
         AssetKind::Music => project.audio.music = path,
+        AssetKind::Sample => project.audio.voice_sample = path,
     }
 
     let project = handles::update_video_project(&state.pool, channel, id, project)
@@ -749,8 +784,10 @@ pub async fn revise_video(
 
 /// **Let an AI voice speak the narration of a video project**
 ///
-/// Speaks the stored narration text with the stored voice and uses the
-/// result as the spoken track of the video.
+/// Speaks the stored narration text and uses the result as the spoken track
+/// of the video: with the stored voice, in the stored style where the model
+/// follows instructions, or with the voice of the stored recording where the
+/// model clones voices.
 ///
 /// ```BASH
 /// curl -X POST http://127.0.0.1:8787/api/video/1/3/voice -H 'Authorization: Bearer <TOKEN>'
@@ -766,14 +803,21 @@ pub async fn speak_video_narration(
     let mut project = project_of(&state, channel, id).await?;
     let settings = handles::select_ai_settings(&state.pool).await?;
     let service = required_service(settings.voice_service(), "narration")?;
-    let audio = speak(
-        &service,
-        &AiEndpoints::default(),
-        &project.audio.narration,
-        &project.audio.voice,
-    )
-    .await?;
     let root = storage_root(&state, channel).await?;
+    let endpoints = AiEndpoints::default();
+    let model = voice_model(&service, &endpoints).await?;
+    let sample = if project.audio.voice_sample.is_empty() {
+        None
+    } else {
+        Some(sample_data_url(&root, &project.audio.voice_sample).await?)
+    };
+    let speech = Speech {
+        text: project.audio.narration.clone(),
+        voice: project.audio.voice.clone(),
+        style: project.audio.voice_style.clone(),
+        sample,
+    };
+    let audio = speak(&service, &endpoints, &model, &speech).await?;
     let folder = project_folder(id);
     let directory = root.join(&folder);
 
@@ -782,6 +826,7 @@ pub async fn speak_video_narration(
 
     project.audio.voice_file = format!("{folder}/{NARRATION_FILE}");
     project.audio.spoken_narration = project.audio.narration.clone();
+    project.audio.spoken_as = project.audio.speaking();
 
     let project = handles::update_video_project(&state.pool, channel, id, project)
         .await?

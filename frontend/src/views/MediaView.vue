@@ -27,7 +27,7 @@ import VideoPane from '@/components/media/VideoPane.vue'
 import { authFetch } from '@/composables/authFetch'
 import { channelTime } from '@/composables/channelTime'
 import { stringFormatter } from '@/composables/helper'
-import { createFilePreviewUrl } from '@/composables/fileAccess'
+import { createFilePreviewUrl, downloadFile } from '@/composables/fileAccess'
 import { browseChannelPaths } from '@/composables/fileBrowser'
 import { useFileUpload } from '@/composables/useFileUpload'
 
@@ -193,7 +193,7 @@ const sectionLoading = computed(() => {
 
 // Name, duration and actions always fit; size and date join on wider screens.
 const fileGrid =
-    'grid grid-cols-[minmax(0,1fr)_96px_108px] md:grid-cols-[minmax(0,1fr)_96px_92px_108px] lg:grid-cols-[minmax(0,1fr)_96px_92px_150px_108px]'
+    'grid grid-cols-[minmax(0,1fr)_96px_176px] md:grid-cols-[minmax(0,1fr)_96px_92px_176px] lg:grid-cols-[minmax(0,1fr)_96px_92px_150px_176px]'
 const folderIsEmpty = computed(
     () => (mediaStore.folderTree.folders?.length ?? 0) === 0 && (mediaStore.folderTree.files?.length ?? 0) === 0,
 )
@@ -372,6 +372,17 @@ async function handleDrop(event: any, targetFolder: any, isParent: boolean | nul
             .catch((e) => {
                 indexStore.msgAlert('error', `${t('media.moveError')}: ${e}`, 3)
             })
+    }
+}
+
+/** Saves a file of the open folder to the computer of the user. */
+async function download(name: string) {
+    const path = `/${mediaStore.folderTree.parent}/${mediaStore.folderTree.source}/${name}`.replace(/\/[/]+/g, '/')
+
+    try {
+        await downloadFile(configStore.channels[configStore.i]?.id, path)
+    } catch (error) {
+        indexStore.msgAlert('error', error instanceof Error ? error.message : String(error), 5)
     }
 }
 
@@ -787,6 +798,14 @@ async function uploadFiles(upl: boolean) {
                                                 @click=";((showPreviewModal = true), setPreviewData(element.name))"
                                             >
                                                 <i class="bi-play-fill" aria-hidden="true" />
+                                            </button>
+                                            <button
+                                                class="btn btn-ghost btn-xs"
+                                                :title="t('media.download')"
+                                                :aria-label="`${t('media.download')}: ${element.name}`"
+                                                @click="download(element.name)"
+                                            >
+                                                <i class="bi-download" aria-hidden="true" />
                                             </button>
                                             <button
                                                 class="btn btn-ghost btn-xs"

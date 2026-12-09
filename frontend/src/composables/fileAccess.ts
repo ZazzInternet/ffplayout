@@ -34,3 +34,14 @@ export function storagePreviewPath(path: string, root: string, folder?: string):
     if (absolute) return path
     return [root.replace(/[\\/]+$/, ''), folder, path].filter(Boolean).join('/')
 }
+
+/** Saves a file of the channel storage to the computer of the user. */
+export async function downloadFile(channelId: number | undefined, path: string): Promise<void> {
+    const link = document.createElement('a')
+
+    link.href = await createFilePreviewUrl(channelId, path)
+    link.download = path.split('/').pop() ?? 'file'
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+}

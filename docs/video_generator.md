@@ -37,6 +37,27 @@ Filming takes a few minutes per clip. Without reference pictures, and where
 the model can start a clip from a picture, each clip starts from the last
 picture of the one before, so they join without a jump.
 
+### The narration
+
+An AI voice speaks the narration text. Two settings decide how it sounds:
+
+- **How the voice speaks** tells the model the language, the accent and the
+  tone, for example "Speak in Brazilian Portuguese with a natural Brazilian
+  accent". Many speech models are trained mostly on English and read other
+  languages with a foreign accent unless they are told; this field is what
+  corrects it. It is offered when the speech model follows instructions. When
+  the provider lists the languages of the model and the language of the page
+  is not among them, the page says so; another model then sounds better.
+- **Speak with the voice of a recording** sends 10 to 30 seconds of a person
+  speaking, and the model speaks the narration with that voice. It is offered
+  when the speech model clones voices, which only some models reached through
+  OpenRouter do. A recording is kept for the next videos of the channel, in
+  `video-generator/voices/`. Copy only your own voice or one whose owner
+  agreed; the page asks to confirm that for every new recording.
+
+The narration is spoken again when its text, the voice, the style or the
+recording changes.
+
 ### The studio
 
 When the clips are filmed, the studio shows the video and its scenes, one per
@@ -95,7 +116,12 @@ plays the new version the next time the file starts.
 
 The project of a video stays in the list of the generator, so it can be
 changed and extended later. Deleting a project removes its clips, reference
-pictures and narration; the finished video stays in the media files. The
+pictures and narration, and asks what to do with the finished video: keep it
+in the media files, or delete it as well. A playlist that uses a deleted file
+misses it.
+
+Every file in the file list of the media page, and the finished video in the
+studio, can be downloaded to the computer. The
 files of a project are stored in `video-generator/projects/<id>/`, the music
 of the channel in `video-generator/music/`. Music placed in that folder with
 the media browser is offered as well.

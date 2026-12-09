@@ -22,6 +22,8 @@ const videos = useVideoProjects()
 const editorOpen = ref(false)
 const editing = ref<VideoProject>()
 const deleting = ref<VideoProject>()
+/** Whether deleting a project also deletes the video made from it. */
+const removeVideo = ref(false)
 
 function money(amount: number) {
     return new Intl.NumberFormat(locale.value, { style: 'currency', currency: 'USD' }).format(amount)
@@ -64,7 +66,7 @@ async function confirmDelete(confirmed: boolean) {
     if (!confirmed || !project) return
 
     try {
-        await videos.remove(props.channel, project.id)
+        await videos.remove(props.channel, project.id, removeVideo.value && Boolean(project.output))
         indexStore.msgAlert('success', t('video.deleted'), 2)
     } catch (error) {
         indexStore.msgAlert('error', error instanceof Error ? error.message : String(error), 4)
@@ -140,7 +142,7 @@ defineExpose({ create, editorOpen })
                                 :title="t('video.delete')"
                                 :aria-label="`${t('video.delete')}: ${project.name}`"
                                 :disabled="project.render.state === 'rendering'"
-                                @click="deleting = project"
+                                @click=";((removeVideo = false), (deleting = project))"
                             >
                                 <i class="bi-x-circle-fill" aria-hidden="true" />
                             </button>
@@ -157,7 +159,27 @@ defineExpose({ create, editorOpen })
             variant="danger"
             :modal-action="confirmDelete"
         >
-            <span class="whitespace-pre-line">{{ t('video.deleteConfirm', { name: deleting?.name ?? '' }) }}</span>
+            <div class="flex max-w-lg flex-col gap-3">
+                <span>{{ t('video.deleteConfirm', { name: deleting?.name ?? '' }) }}</span>
+                <template v-if="deleting?.output">
+                    <label class="flex items-start gap-2">
+                        <input v-model="removeVideo" type="radio" class="radio mt-0.5 radio-sm" :value="false" />
+                        <span>
+                            {{ t('video.keepVideo') }}
+                            <span class="block font-mono text-xs break-all text-base-content/70">
+                                {{ deleting.output }}
+                            </span>
+                        </span>
+                    </label>
+                    <label class="flex items-start gap-2">
+                        <input v-model="removeVideo" type="radio" class="radio mt-0.5 radio-sm" :value="true" />
+                        <span>
+                            {{ t('video.removeVideo') }}
+                            <span class="block text-xs text-warning">{{ t('video.removeVideoWarning') }}</span>
+                        </span>
+                    </label>
+                </template>
+            </div>
         </GenericModal>
     </div>
 </template>

@@ -237,10 +237,28 @@ pub struct VideoAudio {
     /// The narration text `voice_file` was generated from; empty when the
     /// file was uploaded. Tells whether the narration must be spoken again.
     pub spoken_narration: String,
+    /// How the AI voice speaks: language, accent, tone. Empty for none.
+    pub voice_style: String,
+    /// Recording below the storage whose voice the narration is spoken
+    /// with; empty to use the named voice.
+    pub voice_sample: String,
+    /// Voice, style and sample `voice_file` was spoken with. Tells whether
+    /// the narration must be spoken again when one of them changes.
+    pub spoken_as: String,
     /// Music below the storage; empty for none.
     pub music: String,
     /// Level of the music from 0.0 to 1.0.
     pub music_volume: f64,
+}
+
+impl VideoAudio {
+    /// What the narration is spoken with, as stored in `spoken_as`.
+    pub fn speaking(&self) -> String {
+        format!(
+            "{}\n{}\n{}",
+            self.voice, self.voice_style, self.voice_sample
+        )
+    }
 }
 
 impl Default for VideoAudio {
@@ -250,6 +268,9 @@ impl Default for VideoAudio {
             voice: String::new(),
             voice_file: String::new(),
             spoken_narration: String::new(),
+            voice_style: String::new(),
+            voice_sample: String::new(),
+            spoken_as: String::new(),
             music: String::new(),
             music_volume: 0.5,
         }
@@ -401,6 +422,11 @@ fn validate_audio(audio: &VideoAudio) -> Result<(), String> {
         return Err("the music level must be between 0 and 1".to_string());
     }
 
+    if audio.voice_style.chars().count() > 500 || audio.spoken_as.len() > 2_000 {
+        return Err("the speaking style is too long".to_string());
+    }
+
+    validate_storage_path(&audio.voice_sample)?;
     validate_storage_path(&audio.voice_file)?;
     validate_storage_path(&audio.music)
 }

@@ -404,6 +404,7 @@ export default {
         importConfirm: 'Importar',
     },
     media: {
+        download: 'Baixar',
         uploadDone: 'Concluído...',
         notExists: 'O armazenamento não existe!',
         create: 'Criar Pasta',
@@ -1078,6 +1079,22 @@ export default {
         openPlayer: 'Abrir o player',
     },
     video: {
+        needSampleConsent: 'Confirme que você pode usar a voz da gravação.',
+        voiceSampleHelp:
+            'De 10 a 30 segundos de uma só pessoa falando com clareza, sem música. A gravação fica guardada para os próximos vídeos deste canal.',
+        voiceSampleConsent: 'Esta é a minha voz, ou tenho autorização de quem fala para copiá-la.',
+        voiceSampleUpload: 'Enviar uma gravação da voz',
+        voiceSampleNone: 'Não: usar a voz escolhida acima',
+        voiceSample: 'Falar com a voz de uma gravação (opcional)',
+        voiceLanguageWarning:
+            'O modelo de locução lista estes idiomas: {languages}. O idioma desta página não está entre eles, então a locução pode sair com sotaque estrangeiro. Um administrador pode escolher outro modelo.',
+        voiceStyleHelp: 'Diga o idioma e o sotaque que você quer, e o tom. É isto que corrige um sotaque estrangeiro.',
+        voiceStyleDefault:
+            'Fale em português do Brasil, com sotaque brasileiro natural, no tom claro e amigável de um locutor comercial.',
+        voiceStyle: 'Como a voz fala',
+        removeVideoWarning: 'Uma playlist que usa este arquivo vai ficar sem ele.',
+        removeVideo: 'Excluir também o vídeo pronto',
+        keepVideo: 'Manter o vídeo pronto nos arquivos de mídia',
         wishHelp: 'A IA decide quais cenas mudam e filma só essas. Cada clipe novo é cobrado.',
         tooManyScenes: 'Um vídeo tem no máximo {max} cenas.',
         removeSceneConfirm: 'Remover a cena {number}? O clipe dela já foi pago e não pode ser recuperado.',
@@ -1128,8 +1145,7 @@ export default {
         file: 'Arquivo',
         open: 'Abrir',
         delete: 'Excluir projeto de vídeo',
-        deleteConfirm:
-            'Excluir o projeto “{name}” com as suas artes?\nUm vídeo já gerado continua nos arquivos de mídia.',
+        deleteConfirm: 'Excluir o projeto “{name}” com os clipes e as imagens de referência?',
         deleted: 'Projeto de vídeo excluído.',
         state: {
             rendering: 'gerando',

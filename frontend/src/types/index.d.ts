@@ -335,6 +335,12 @@ declare global {
         voice_file: string
         /** The narration text the spoken track was generated from. */
         spoken_narration: string
+        /** How the AI voice speaks: language, accent, tone. */
+        voice_style: string
+        /** Recording below the storage whose voice the narration uses; empty for none. */
+        voice_sample: string
+        /** Voice, style and sample the spoken track was made with. */
+        spoken_as: string
         /** Music below the storage; empty for none. */
         music: string
         music_volume: number
@@ -385,6 +391,14 @@ declare global {
         /** What the clips of the channel have cost this month, in US dollars. */
         cost_month: number
         voices: string[]
+        /** The speech model follows instructions on how to speak. */
+        voice_style: boolean
+        /** The speech model can speak with the voice of a recording. */
+        voice_cloning: boolean
+        /** Languages the provider documents for the speech model. */
+        voice_languages: string[]
+        /** Voice recordings of the channel. */
+        samples: string[]
         music: string[]
     }
 

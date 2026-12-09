@@ -406,6 +406,7 @@ export default {
         importConfirm: 'Importieren',
     },
     media: {
+        download: 'Herunterladen',
         uploadDone: 'Fertig...',
         notExists: 'Speicher existiert nicht!',
         create: 'Ordner erstellen',
@@ -1081,6 +1082,21 @@ export default {
         openPlayer: 'Player öffnen',
     },
     video: {
+        needSampleConsent: 'Bestätigen, dass die Stimme der Aufnahme verwendet werden darf.',
+        voiceSampleHelp:
+            '10 bis 30 Sekunden, in denen eine Person deutlich spricht, ohne Musik. Die Aufnahme bleibt für die nächsten Videos dieses Kanals erhalten.',
+        voiceSampleConsent: 'Das ist meine eigene Stimme, oder die sprechende Person hat erlaubt, sie zu kopieren.',
+        voiceSampleUpload: 'Eine Aufnahme der Stimme senden',
+        voiceSampleNone: 'Nein: die oben gewählte Stimme verwenden',
+        voiceSample: 'Mit der Stimme einer Aufnahme sprechen (optional)',
+        voiceLanguageWarning:
+            'Das Sprachmodell nennt diese Sprachen: {languages}. Die Sprache dieser Seite ist nicht darunter, der Sprecher kann daher einen fremden Akzent haben. Ein Administrator kann ein anderes Modell wählen.',
+        voiceStyleHelp: 'Die gewünschte Sprache und den Akzent nennen, dazu den Ton. Das behebt einen fremden Akzent.',
+        voiceStyleDefault: 'Sprich klares, natürliches Hochdeutsch im warmen, freundlichen Ton eines Werbesprechers.',
+        voiceStyle: 'Wie die Stimme spricht',
+        removeVideoWarning: 'Einer Playlist, die diese Datei verwendet, fehlt sie dann.',
+        removeVideo: 'Auch das fertige Video löschen',
+        keepVideo: 'Das fertige Video in den Mediendateien behalten',
         wishHelp: 'Die KI entscheidet, welche Szenen sich ändern, und filmt nur diese. Jeder neue Clip wird berechnet.',
         tooManyScenes: 'Ein Video hat höchstens {max} Szenen.',
         removeSceneConfirm:
@@ -1133,8 +1149,7 @@ export default {
         file: 'Datei',
         open: 'Öffnen',
         delete: 'Videoprojekt löschen',
-        deleteConfirm:
-            'Das Projekt „{name}“ mit seinen Bildern löschen?\nEin bereits erzeugtes Video bleibt in den Mediendateien.',
+        deleteConfirm: 'Das Projekt „{name}“ mit seinen Clips und Referenzbildern löschen?',
         deleted: 'Videoprojekt gelöscht.',
         state: {
             rendering: 'wird erzeugt',
