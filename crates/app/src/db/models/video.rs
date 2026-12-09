@@ -50,6 +50,11 @@ impl AiProvider {
         matches!(self, Self::Openai | Self::Openrouter)
     }
 
+    /// Whether the provider generates video clips through this application.
+    pub fn films(self) -> bool {
+        self == Self::Openrouter
+    }
+
     /// Whether the provider draws pictures.
     pub fn draws(self) -> bool {
         matches!(self, Self::Openai | Self::Openrouter)
@@ -68,6 +73,8 @@ pub struct AiSettings {
     pub voice_model: String,
     pub image_provider: String,
     pub image_model: String,
+    pub video_provider: String,
+    pub video_model: String,
 }
 
 /// A provider with the model and key to use for one function.
@@ -102,6 +109,12 @@ impl AiSettings {
     pub fn image_service(&self) -> Option<AiService> {
         self.service(&self.image_provider, &self.image_model)
             .filter(|service| service.provider.draws())
+    }
+
+    /// The service that generates video clips, when it is fully configured.
+    pub fn video_service(&self) -> Option<AiService> {
+        self.service(&self.video_provider, &self.video_model)
+            .filter(|service| service.provider.films())
     }
 
     fn service(&self, provider: &str, model: &str) -> Option<AiService> {

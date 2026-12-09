@@ -1040,6 +1040,18 @@ export default {
         openPlayer: '打开播放器',
     },
     video: {
+        reviewHelpAi: '观看视频。可在此为每个片段添加文字并修改时间；这不会重新拍摄片段。',
+        clipNumber: '片段 {number}',
+        clipsHelp: 'AI 模型正在拍摄。每个片段需要几分钟。请保持此页面打开。',
+        clipsFailed: '无法生成片段。',
+        briefingHelpAi: '描述场景：谁、在哪里、发生了什么。不要要求画面中出现文字；文字在下一步添加，并会准确显示。',
+        briefingAiPlaceholder: '一只猴子坐在网络运营中心里，在一面屏幕墙前监控网络。',
+        briefingAi: '视频要展示什么？',
+        noScriptServiceAi: '尚未配置用于编写脚本的 AI 服务。每个片段将按您的描述原样拍摄，且没有旁白文字。',
+        noVideoService: '尚未配置视频 AI 服务。管理员可在“系统 → AI 服务”中配置。',
+        clipPlan: '此时长需要 {count} 个 {seconds} 秒的片段。',
+        sourceAiHelp: 'AI 模型会拍摄您描述的内容。这需要几分钟，每个片段都由服务商计费。',
+        sourceAi: 'AI 生成视频',
         briefingHelpText: '按应显示的样子填写内容。价格、日期和电话号码将完全取自这段文字。',
         noScriptServiceText:
             '尚未配置用于编写脚本的 AI 服务。您文字中的每一句会成为视频的一个场景，旁白将按您所写的内容朗读。',
@@ -1113,6 +1125,7 @@ export default {
         needAudioFile: '请选择您的录音文件。',
         needMusic: '请选择或发送音乐。',
         stage: {
+            clips: '正在用 AI 拍摄片段',
             scriptText: '正在编写脚本并生成图片',
             pictures: '正在发送图片',
             script: '正在编写脚本',
@@ -1173,6 +1186,8 @@ export default {
         done: '完成',
     },
     ai: {
+        videoHelp: '根据描述拍摄视频片段，用于 AI 生成的视频。按视频秒数计费，比图片贵得多。通过 OpenRouter 提供。',
+        video: '视频',
         imageHelp:
             '为仅用文字制作的视频绘制背景。每张图片由服务商计费。没有此服务时，这类视频使用彩色背景。Anthropic 不提供图片生成。',
         image: '图片',

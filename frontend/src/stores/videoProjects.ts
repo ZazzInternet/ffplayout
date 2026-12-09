@@ -14,7 +14,16 @@ export const useVideoProjects = defineStore('videoProjects', {
     state: () => ({
         channel: 0,
         projects: [] as VideoProject[],
-        options: { script: false, voice: false, image: false, voices: [], music: [] } as VideoOptions,
+        options: {
+            script: false,
+            voice: false,
+            image: false,
+            video: false,
+            clip_seconds: [],
+            max_clips: 6,
+            voices: [],
+            music: [],
+        } as VideoOptions,
         isLoading: false,
     }),
 
@@ -95,6 +104,15 @@ export const useVideoProjects = defineStore('videoProjects', {
             })
 
             return this.keep(project)
+        },
+
+        /** Starts generating the clips of a project with the AI video model. */
+        async generateClips(channel: number, id: number, narration: boolean): Promise<VideoRenderStatus> {
+            return authFetch<VideoRenderStatus>(`/api/video/${channel}/${id}/clips`, {
+                method: 'POST',
+                headers: jsonHeaders,
+                body: JSON.stringify({ narration }),
+            })
         },
 
         /** Lets the AI voice speak the stored narration. */

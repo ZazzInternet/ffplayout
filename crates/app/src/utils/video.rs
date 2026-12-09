@@ -33,8 +33,8 @@ use crate::{
     db::{
         handles,
         models::{
-            SceneMotion, SceneTextPosition, SceneTextSize, SceneTransition, VIDEO_FOLDER,
-            VideoProject,
+            AiService, SceneMotion, SceneTextPosition, SceneTextSize, SceneTransition,
+            VIDEO_FOLDER, VideoProject, VideoScene,
         },
     },
     file::norm_abs_path,
@@ -42,7 +42,15 @@ use crate::{
         output::web_geometry,
         utils::{file_extension, probe_media},
     },
-    utils::{ai::ChatImage, config::PlayoutConfig, errors::ServiceError, find_program},
+    utils::{
+        ai::{
+            AiEndpoints, ChatImage, ClipPatience, ClipRequest, ImageShape, ShotPlan, clip_model,
+            generate_clip, write_shots,
+        },
+        config::PlayoutConfig,
+        errors::ServiceError,
+        find_program,
+    },
 };
 
 pub const IMAGE_EXTENSIONS: [&str; 4] = ["jpg", "jpeg", "png", "webp"];
@@ -61,6 +69,12 @@ const RENDER_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const TRANSITION_SECONDS: f64 = 0.6;
 const PREFERRED_FONT: &str = "DejaVu Sans";
 const MAX_RENDER_ERROR_LENGTH: usize = 600;
+const STAGE_VIDEO: &str = "video";
+const STAGE_CLIPS: &str = "clips";
+/// Most clips of one video. Each clip is paid for by the second.
+pub const MAX_CLIPS: usize = 6;
+/// Length assumed for the clips of a model that names none.
+const DEFAULT_CLIP_SECONDS: u32 = 8;
 
 /// What a file is used for in a project.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -85,6 +99,9 @@ pub enum RenderState {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct RenderStatus {
     pub state: RenderState,
+    /// What is being made: `clips` while an AI service generates video
+    /// clips, `video` while the video is put together.
+    pub stage: String,
     /// Share of the video that is finished, from 0.0 to 1.0.
     pub progress: f64,
     /// Why the last render failed.
@@ -467,7 +484,7 @@ fn set_render_status(channel_id: i32, project_id: i32, status: RenderStatus) {
 
 /// Marks the project as rendering unless its channel already renders a video.
 /// One render at a time leaves the processor to the channel that is on air.
-fn claim_render(channel_id: i32, project_id: i32) -> Result<(), ServiceError> {
+fn claim_render(channel_id: i32, project_id: i32, stage: &str) -> Result<(), ServiceError> {
     let mut renders = RENDERS.lock().unwrap_or_else(PoisonError::into_inner);
     let busy = renders.iter().any(|((channel, _), status)| {
         *channel == channel_id && status.state == RenderState::Rendering
@@ -483,6 +500,7 @@ fn claim_render(channel_id: i32, project_id: i32) -> Result<(), ServiceError> {
         (channel_id, project_id),
         RenderStatus {
             state: RenderState::Rendering,
+            stage: stage.to_string(),
             ..RenderStatus::default()
         },
     );
@@ -501,6 +519,11 @@ fn font_family() -> String {
         .into_iter()
         .next()
         .unwrap_or_else(|| "Sans".to_string())
+}
+
+/// Whether a file of a project is a video clip rather than a still picture.
+pub fn is_clip(path: &str) -> bool {
+    file_extension(Path::new(path)).is_some_and(|extension| extension.eq_ignore_ascii_case("mp4"))
 }
 
 /// Describes the video of a project for the engine. Every file the project
@@ -525,6 +548,7 @@ pub fn slideshow_spec(
 
         slides.push(Slide {
             image: stored_file(root, &scene.image)?,
+            clip: is_clip(&scene.image),
             seconds: scene.seconds,
             motion: match scene.motion {
                 SceneMotion::None => SlideMotion::None,
@@ -624,7 +648,7 @@ pub async fn start_render(
         .map_err(|error| ServiceError::BadRequest(error.to_string()))?;
     let (channel_id, project_id) = (project.channel_id, project.id);
 
-    claim_render(channel_id, project_id)?;
+    claim_render(channel_id, project_id, STAGE_VIDEO)?;
 
     tokio::spawn(async move {
         let result = render(&ffmpeg, &command, &work_dir, &unfinished, |progress| {
@@ -633,6 +657,7 @@ pub async fn start_render(
                 project_id,
                 RenderStatus {
                     state: RenderState::Rendering,
+                    stage: STAGE_VIDEO.to_string(),
                     progress,
                     error: String::new(),
                 },
@@ -647,29 +672,254 @@ pub async fn start_render(
         let _ = fs::remove_dir_all(&work_dir).await;
         let _ = fs::remove_file(&unfinished).await;
 
-        let status = match result {
-            Ok(()) => RenderStatus {
-                state: RenderState::Done,
-                progress: 1.0,
-                error: String::new(),
-            },
-            Err(error) => {
-                error!(
-                    "Rendering video project {project_id} of channel {channel_id} failed: {error}"
-                );
-
-                RenderStatus {
-                    state: RenderState::Failed,
-                    progress: 0.0,
-                    error,
-                }
-            }
-        };
-
-        set_render_status(channel_id, project_id, status);
+        finish_job(channel_id, project_id, STAGE_VIDEO, result);
     });
 
     Ok(())
+}
+
+/// Stores how a background job of a project ended.
+fn finish_job(channel_id: i32, project_id: i32, stage: &str, result: Result<(), String>) {
+    let status = match result {
+        Ok(()) => RenderStatus {
+            state: RenderState::Done,
+            stage: stage.to_string(),
+            progress: 1.0,
+            error: String::new(),
+        },
+        Err(error) => {
+            error!(
+                "Making the {stage} of video project {project_id} of channel {channel_id} failed: {error}"
+            );
+
+            RenderStatus {
+                state: RenderState::Failed,
+                stage: stage.to_string(),
+                progress: 0.0,
+                error,
+            }
+        }
+    };
+
+    set_render_status(channel_id, project_id, status);
+}
+
+/// The services a video made of generated clips uses.
+#[derive(Clone, Debug)]
+pub struct ClipServices {
+    pub video: AiService,
+    /// Plans the clips and writes the narration; without it every clip is
+    /// ordered with the description of the author.
+    pub script: Option<AiService>,
+    pub endpoints: AiEndpoints,
+    pub patience: ClipPatience,
+}
+
+/// Number of clips that fill a video, and the length to order each in.
+pub fn clip_plan(seconds: f64, clip_seconds: Option<u32>) -> (usize, f64) {
+    let each = f64::from(clip_seconds.unwrap_or(DEFAULT_CLIP_SECONDS));
+    let count = ((seconds / each).ceil() as usize).clamp(1, MAX_CLIPS);
+
+    (count, each)
+}
+
+/// Starts generating the clips of a project in the background: an AI service
+/// films the description of the project, clip by clip, and the clips become
+/// its scenes. `render_status` tells how far it is. Rendering the video is a
+/// separate step, so a narration can be spoken in between.
+pub async fn start_clips(
+    pool: SqlitePool,
+    root: PathBuf,
+    format: RenderFormat,
+    project: VideoProject,
+    services: ClipServices,
+    narration: bool,
+) -> Result<(), ServiceError> {
+    ffmpeg_program()?;
+
+    if project.briefing.trim().is_empty() {
+        return Err(ServiceError::BadRequest(
+            "describe what the video shows first".to_string(),
+        ));
+    }
+
+    let (channel_id, project_id) = (project.channel_id, project.id);
+
+    claim_render(channel_id, project_id, STAGE_CLIPS)?;
+
+    tokio::spawn(async move {
+        let result = make_clips(&pool, &root, format, project, &services, narration)
+            .await
+            .map_err(|error| error.to_string());
+
+        finish_job(channel_id, project_id, STAGE_CLIPS, result);
+    });
+
+    Ok(())
+}
+
+async fn make_clips(
+    pool: &SqlitePool,
+    root: &Path,
+    format: RenderFormat,
+    mut project: VideoProject,
+    services: &ClipServices,
+    narration: bool,
+) -> Result<(), ServiceError> {
+    let (channel_id, project_id) = (project.channel_id, project.id);
+    let model = clip_model(&services.video, &services.endpoints).await?;
+    let clip_seconds = model.duration_for(project.seconds);
+    let (count, each) = clip_plan(project.seconds, clip_seconds);
+    let plan = match &services.script {
+        Some(script) => {
+            write_shots(
+                script,
+                &services.endpoints,
+                &project.briefing,
+                count,
+                project.seconds,
+                narration,
+            )
+            .await?
+        }
+        None => ShotPlan {
+            shots: vec![project.briefing.trim().to_string(); count],
+            narration: String::new(),
+        },
+    };
+    let aspect_ratio = match ImageShape::of(format.width, format.height) {
+        ImageShape::Landscape => "16:9",
+        ImageShape::Portrait => "9:16",
+        ImageShape::Square => "1:1",
+    };
+    let folder = project_folder(project_id);
+    let (directory, _, _) = norm_abs_path(root, &folder)?;
+    let mut paths = Vec::with_capacity(count);
+    let mut first_frame = None;
+
+    fs::create_dir_all(&directory).await?;
+
+    // One clip after the other: each starts from the last picture of the one
+    // before, where the model can do that, so the clips join without a jump.
+    for (index, prompt) in plan.shots.iter().enumerate() {
+        let request = ClipRequest {
+            prompt: prompt.clone(),
+            seconds: clip_seconds,
+            aspect_ratio: aspect_ratio.to_string(),
+            first_frame: first_frame.take(),
+        };
+        let clip = generate_clip(
+            &services.video,
+            &services.endpoints,
+            &model,
+            &request,
+            services.patience,
+            |progress| {
+                set_render_status(
+                    channel_id,
+                    project_id,
+                    RenderStatus {
+                        state: RenderState::Rendering,
+                        stage: STAGE_CLIPS.to_string(),
+                        progress: (index as f64 + progress) / count as f64,
+                        error: String::new(),
+                    },
+                );
+            },
+        )
+        .await?;
+        let name = format!("{GENERATED_PREFIX}{}.mp4", Uuid::new_v4().simple());
+        let path = directory.join(&name);
+
+        fs::write(&path, &clip).await?;
+
+        if !is_readable(&path, AssetKind::Image).await {
+            let _ = fs::remove_file(&path).await;
+
+            return Err(ServiceError::ServiceUnavailable(
+                "the provider returned a clip that cannot be played".to_string(),
+            ));
+        }
+
+        if model.first_frame && index + 1 < count {
+            first_frame = last_frame(&path).await;
+        }
+
+        paths.push(format!("{folder}/{name}"));
+        set_render_status(
+            channel_id,
+            project_id,
+            RenderStatus {
+                state: RenderState::Rendering,
+                stage: STAGE_CLIPS.to_string(),
+                progress: (index + 1) as f64 / count as f64,
+                error: String::new(),
+            },
+        );
+    }
+
+    project.scenes.0 = paths
+        .iter()
+        .map(|path| VideoScene {
+            image: path.clone(),
+            seconds: each,
+            motion: SceneMotion::None,
+            transition: SceneTransition::Cut,
+            ..VideoScene::default()
+        })
+        .collect();
+    project.images.0 = paths;
+
+    if narration && !plan.narration.is_empty() {
+        project.audio.narration = plan.narration;
+    }
+
+    project.validate().map_err(ServiceError::BadRequest)?;
+    handles::update_video_project(pool, channel_id, project_id, project)
+        .await?
+        .ok_or_else(|| ServiceError::NotFound("the video project was deleted".to_string()))?;
+
+    Ok(())
+}
+
+/// The last picture of a clip as a data URL, for the next clip to start
+/// from. Without it the next clip simply starts on its own.
+async fn last_frame(clip: &Path) -> Option<String> {
+    let ffmpeg = ffmpeg_program().ok()?;
+    let run = Command::new(&ffmpeg)
+        .args(["-hide_banner", "-nostdin", "-loglevel", "error"])
+        .args(["-sseof", "-0.5", "-i"])
+        .arg(clip)
+        // Every picture of the last half second replaces the one before, so
+        // the last one remains.
+        .args([
+            "-update",
+            "1",
+            "-q:v",
+            "3",
+            "-f",
+            "image2pipe",
+            "-c:v",
+            "mjpeg",
+            "pipe:1",
+        ])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    let output = timeout(PICTURE_TIMEOUT, run).await.ok()?.ok()?;
+
+    // The pipe holds several pictures one after the other; the last one
+    // starts at the last JPEG marker.
+    let start = output
+        .stdout
+        .windows(3)
+        .rposition(|bytes| bytes == [0xff, 0xd8, 0xff])?;
+
+    Some(format!(
+        "data:image/jpeg;base64,{}",
+        STANDARD.encode(&output.stdout[start..])
+    ))
 }
 
 /// Moves a finished render to its place and stores it with the project.
@@ -859,16 +1109,137 @@ mod tests {
     #[test]
     fn a_channel_renders_one_video_at_a_time() {
         // Channel ids no other test uses keep this test independent.
-        claim_render(9_001, 1).unwrap();
+        claim_render(9_001, 1, STAGE_VIDEO).unwrap();
 
-        assert!(claim_render(9_001, 2).is_err());
-        assert!(claim_render(9_002, 1).is_ok());
+        assert!(claim_render(9_001, 2, STAGE_CLIPS).is_err());
+        assert!(claim_render(9_002, 1, STAGE_VIDEO).is_ok());
         assert_eq!(render_status(9_001, 1).state, RenderState::Rendering);
         assert_eq!(render_status(9_001, 2).state, RenderState::Idle);
 
         set_render_status(9_001, 1, RenderStatus::default());
 
-        assert!(claim_render(9_001, 2).is_ok());
+        assert!(claim_render(9_001, 2, STAGE_CLIPS).is_ok());
+        assert_eq!(render_status(9_001, 2).stage, "clips");
+        assert_eq!(clip_plan(30.0, Some(8)), (4, 8.0));
+        assert_eq!(clip_plan(5.0, Some(8)), (1, 8.0));
+        assert_eq!(clip_plan(600.0, Some(4)), (MAX_CLIPS, 4.0));
+        assert_eq!(clip_plan(16.0, None), (2, 8.0));
+    }
+
+    #[tokio::test]
+    async fn generated_clips_become_the_scenes_of_the_project() {
+        use axum::http::StatusCode;
+        use serde_json::json;
+        use sqlx::sqlite::SqlitePoolOptions;
+
+        use crate::{
+            db::models::AiProvider,
+            utils::ai::test_server::{Reply, TestServer},
+        };
+
+        let root = env::temp_dir().join(format!("ffplayout-video-clips-{}", Uuid::new_v4()));
+        let sample = root.join("sample.mp4");
+
+        fs::create_dir_all(&root).await.unwrap();
+
+        let made = Command::new("ffmpeg")
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+            .args(["testsrc2=s=160x90:r=24:d=1", "-pix_fmt", "yuv420p"])
+            .arg(&sample)
+            .status()
+            .await
+            .unwrap();
+
+        assert!(made.success());
+
+        let clip = Reply {
+            status: StatusCode::OK,
+            content_type: "video/mp4",
+            body: fs::read(&sample).await.unwrap(),
+        };
+        let job = Reply::json(json!({"id": "job", "polling_url": "{origin}/videos/job"}));
+        let done = Reply::json(json!({"status": "completed",
+            "unsigned_urls": ["{origin}/videos/job/content?index=0"]}));
+        let server = TestServer::start(vec![
+            Reply::json(
+                json!({"data": [{"id": "maker/video-1", "supported_durations": [4],
+                "supported_aspect_ratios": ["16:9"], "supported_frame_images": ["first_frame"]}]}),
+            ),
+            job.clone(),
+            done.clone(),
+            clip.clone(),
+            job,
+            done,
+            clip,
+        ])
+        .await;
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+
+        handles::db_migrate(&pool).await.unwrap();
+
+        let stored = handles::insert_video_project(
+            &pool,
+            VideoProject {
+                name: "Macaco no NOC".to_string(),
+                seconds: 7.0,
+                briefing: "um macaco monitorando a rede".to_string(),
+                ..VideoProject::default()
+            },
+        )
+        .await
+        .unwrap();
+        let services = ClipServices {
+            video: AiService {
+                provider: AiProvider::Openrouter,
+                model: "maker/video-1".to_string(),
+                key: "secret".to_string(),
+            },
+            script: None,
+            endpoints: server.endpoints.clone(),
+            patience: ClipPatience {
+                poll_every: Duration::from_millis(5),
+                give_up_after: Duration::from_secs(10),
+            },
+        };
+
+        make_clips(&pool, &root, format(), stored.clone(), &services, true)
+            .await
+            .unwrap();
+
+        let project = handles::select_video_project(&pool, stored.channel_id, stored.id)
+            .await
+            .unwrap()
+            .unwrap();
+        let requests = server.requests();
+        let first: serde_json::Value = serde_json::from_str(&requests[1].body).unwrap();
+        let second: serde_json::Value = serde_json::from_str(&requests[4].body).unwrap();
+
+        // Seven seconds need two clips of four, shortened to fit.
+        assert_eq!(project.scenes.len(), 2);
+        assert_eq!(project.scenes[0].seconds, 3.5);
+        assert_eq!(project.scenes[1].transition, SceneTransition::Cut);
+        assert!(is_clip(&project.scenes[0].image));
+        assert!(root.join(&project.images[1]).is_file());
+        assert_eq!(first["prompt"], "um macaco monitorando a rede");
+        assert_eq!(first["duration"], 4);
+        assert!(first.get("frame_images").is_none());
+        // The second clip starts from the last picture of the first.
+        assert!(
+            second["frame_images"][0]["image_url"]["url"]
+                .as_str()
+                .unwrap()
+                .starts_with("data:image/jpeg;base64,/9j/")
+        );
+
+        let spec = slideshow_spec(&project, &root, format(), root.join("out.mp4")).unwrap();
+
+        assert!(spec.slides.iter().all(|slide| slide.clip));
+
+        fs::remove_dir_all(&root).await.unwrap();
     }
 
     #[tokio::test]

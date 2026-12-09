@@ -9,6 +9,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 mod chat;
+mod clip;
 mod image;
 mod script;
 mod voice;
@@ -19,8 +20,11 @@ use crate::{
 };
 
 pub use chat::ChatImage;
+pub use clip::{ClipModel, ClipPatience, ClipRequest, clip_model, generate_clip};
 pub use image::{ImageShape, draw_image};
-pub use script::{ScriptRequest, ScriptRevision, VideoScript, plain_script, write_script};
+pub use script::{
+    ScriptRequest, ScriptRevision, ShotPlan, VideoScript, plain_script, write_script, write_shots,
+};
 pub use voice::{OPENAI_VOICES, list_voices, speak};
 
 /// Writing a script with pictures or speaking a long narration takes a while.
@@ -106,6 +110,7 @@ pub enum AiFunction {
     Script,
     Voice,
     Image,
+    Video,
 }
 
 fn authorized(request: RequestBuilder, provider: AiProvider, key: &str) -> RequestBuilder {
@@ -186,6 +191,7 @@ pub async fn list_models(
         AiFunction::Script => true,
         AiFunction::Voice => provider.speaks(),
         AiFunction::Image => provider.draws(),
+        AiFunction::Video => provider.films(),
     };
 
     if !offered {
@@ -195,6 +201,7 @@ pub async fn list_models(
     let path = match (provider, function) {
         (AiProvider::Openrouter, AiFunction::Voice) => "audio/speech/models",
         (AiProvider::Openrouter, AiFunction::Image) => "images/models",
+        (AiProvider::Openrouter, AiFunction::Video) => "videos/models",
         // Anthropic hands out its list in pages; one large page holds it all.
         (AiProvider::Anthropic, _) => "models?limit=1000",
         _ => "models",
@@ -299,6 +306,8 @@ pub(crate) mod test_server {
 
     #[derive(Clone)]
     struct ServerState {
+        /// Address of the server, which replies name as `{origin}`.
+        origin: Arc<Mutex<String>>,
         replies: Arc<Mutex<Vec<Reply>>>,
         requests: Arc<Mutex<Vec<Recorded>>>,
     }
@@ -312,13 +321,17 @@ pub(crate) mod test_server {
         /// Starts a server that hands out `replies` in order and repeats the
         /// last one.
         pub async fn start(replies: Vec<Reply>) -> Self {
+            let origin = Arc::new(Mutex::new(String::new()));
             let state = ServerState {
+                origin: origin.clone(),
                 replies: Arc::new(Mutex::new(replies)),
                 requests: Arc::new(Mutex::new(Vec::new())),
             };
             let requests = state.requests.clone();
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let address = format!("http://{}", listener.local_addr().unwrap());
+
+            origin.lock().unwrap().clone_from(&address);
             let app = Router::new().fallback(answer).with_state(state);
 
             tokio::spawn(async move { axum::serve(listener, app).await });
@@ -360,10 +373,20 @@ pub(crate) mod test_server {
             }
         };
 
+        let body = if reply.content_type == "application/json" {
+            let origin = state.origin.lock().unwrap().clone();
+
+            String::from_utf8_lossy(&reply.body)
+                .replace("{origin}", &origin)
+                .into_bytes()
+        } else {
+            reply.body
+        };
+
         (
             reply.status,
             [(axum::http::header::CONTENT_TYPE, reply.content_type)],
-            reply.body,
+            body,
         )
     }
 }

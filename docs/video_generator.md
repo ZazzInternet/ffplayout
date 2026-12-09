@@ -12,10 +12,11 @@ Open **Media** in the web frontend and choose the tab **Video generator**.
 **Create video** asks for what the video shows:
 
 - **Name**: also the name of the file.
-- **Pictures**: either **My own pictures** (JPG, PNG or WebP, dropped from
-  the computer) or **Text only**. Own pictures are shown in their order; one
+- **Pictures**: **My own pictures** (JPG, PNG or WebP, dropped from the
+  computer), **Text only**, or **Video by AI**. Own pictures are shown in their order; one
   whose shape differs from the video, for example an upright one, is shown
-  complete on a blurred copy of itself. See below for videos from text alone.
+  complete on a blurred copy of itself. See below for videos from text alone
+  and for videos filmed by an AI model.
 - **What is the video about?**: the offer in plain words. Prices, dates and
   phone numbers are taken exactly from this text and from the pictures.
 - **Length**: 15, 30 or 60 seconds, or any length from 5 seconds to 10 minutes.
@@ -44,6 +45,28 @@ the picture, and the narration speaks it.
 
 Creating such a video again makes new backgrounds. Asking for a change in the
 second step keeps them.
+
+### Videos by AI
+
+With **Video by AI** a video model films what the description says, for
+example "a monkey in a network operations centre, watching the network on a
+wall of screens". It needs the AI service for **video**.
+
+- The model makes clips of a few seconds. A longer video is made of several
+  clips, at most six; the page says how many the chosen length needs. Where
+  the model can start a clip from a picture, each clip starts from the last
+  picture of the one before, so they join without a jump.
+- With an AI service for the script, it plans the clips from the description
+  and, when wanted, writes the narration. Without one, every clip is ordered
+  with the description as written.
+- Filming takes a few minutes per clip, and every clip is charged by the
+  provider per second of video. A clip that was ordered is not ordered twice.
+- The clips carry no sound of their own; narration and music are added like
+  in any other video. Texts are put on the clips in the second step and set
+  by ffplayout. Video models do not write reliably, so a description should
+  not ask for text in the picture.
+- Changing a text, a time or the sound renders the video again from the same
+  clips. Only **Create video again** films new clips.
 
 The second step shows the finished video. Texts and times can be corrected
 there, and **More options per scene** offers the position, size and colour of
@@ -89,6 +112,7 @@ function has its own provider and model:
 | Script    | Looks at the pictures and writes scenes, texts, narration | Anthropic, OpenAI, OpenRouter |
 | Narration | Speaks the narration text                               | OpenAI, OpenRouter            |
 | Pictures  | Draws the backgrounds of videos made from text alone    | OpenAI, OpenRouter            |
+| Video     | Films the clips of videos made by AI                    | OpenRouter                    |
 
 The model of the script must accept images. **List models** asks the provider
 for its models with the stored key.
@@ -104,8 +128,9 @@ a video from text alone, the descriptions of its backgrounds are sent to the
 provider of the pictures.
 Nothing is sent before that. Each request is charged by the provider.
 
-The video itself is put together on the server by FFmpeg. No AI service
-receives or produces video.
+Every video is put together on the server by FFmpeg. Only **Video by AI**
+has an AI service produce moving pictures; its description, and the last
+picture of a clip for the next one, are sent to the provider of the video.
 
 ### Rendering
 
@@ -116,5 +141,5 @@ A video of 30 seconds in 1080p takes about one minute on a current server.
 ### API
 
 See the video generator routes in the API documentation: `/api/video/{channel}`
-for projects, `/api/video/{channel}/{id}/script`, `/voice` and `/render` for
+for projects, `/api/video/{channel}/{id}/script`, `/clips`, `/voice` and `/render` for
 the steps, and `/api/global/ai` for the AI services.

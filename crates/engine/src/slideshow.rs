@@ -117,7 +117,12 @@ pub struct SlideText {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Slide {
+    /// A still picture, or a video clip when `clip` is set.
     pub image: PathBuf,
+    /// The file is a video clip: it plays in the scene, fills the picture
+    /// and starts over when it is shorter than the scene. `motion` does not
+    /// apply to it.
+    pub clip: bool,
     /// Seconds the scene is on screen, counted from the middle of the
     /// transition into it to the middle of the transition out of it.
     pub seconds: f64,
@@ -220,6 +225,10 @@ impl SlideshowSpec {
             .to_vec();
 
         for slide in &self.slides {
+            if slide.clip {
+                args.extend(["-stream_loop", "-1"].map(String::from));
+            }
+
             args.push("-i".into());
             args.push(slide.image.to_string_lossy().into_owned());
         }
@@ -333,6 +342,24 @@ impl SlideshowSpec {
         // bars around a picture whose shape differs from the video.
         let small_width = ((width / 8) & !1).max(2);
         let small_height = ((height / 8) & !1).max(2);
+
+        if slide.clip {
+            // A clip fills the picture; what does not fit is cut off at the
+            // sides. Its own sound is not used.
+            let _ = write!(
+                filter,
+                "[{index}:v]fps={fps},scale={width}:{height}:force_original_aspect_ratio=increase,\
+                 crop={width}:{height},setsar=1,trim=duration={seconds:.3},setpts=PTS-STARTPTS"
+            );
+
+            if let Some(text) = &slide.text {
+                self.write_text(filter, text, slide.seconds, line_files);
+            }
+
+            let _ = write!(filter, ",settb=AVTB,fps={fps},format=yuv420p[s{index}];");
+
+            return;
+        }
 
         // The picture is composed once and then repeated, so the scaling and
         // the blur of a large image are not paid for every frame.
@@ -625,6 +652,7 @@ mod tests {
     fn slide(seconds: f64, transition: SlideTransition) -> Slide {
         Slide {
             image: PathBuf::from("/media/art.png"),
+            clip: false,
             seconds,
             motion: SlideMotion::ZoomIn,
             transition,
@@ -816,8 +844,21 @@ mod tests {
         let voice = directory.join("voice.wav");
         let music = directory.join("music.wav");
         let output = directory.join("out.mp4");
+        let clip = directory.join("clip.mp4");
 
         fs::create_dir_all(&directory).unwrap();
+        run_ffmpeg(&[
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=s=160x120:r=24:d=1",
+            "-pix_fmt",
+            "yuv420p",
+            &clip.to_string_lossy(),
+        ]);
         run_ffmpeg(&[
             "-v",
             "error",
@@ -861,6 +902,7 @@ mod tests {
         let slides = vec![
             Slide {
                 image: picture.clone(),
+                clip: false,
                 seconds: 1.5,
                 motion: SlideMotion::ZoomIn,
                 transition: SlideTransition::Fade,
@@ -868,6 +910,7 @@ mod tests {
             },
             Slide {
                 image: upright.clone(),
+                clip: false,
                 seconds: 1.5,
                 motion: SlideMotion::PanLeft,
                 transition: SlideTransition::Slide,
@@ -875,6 +918,7 @@ mod tests {
             },
             Slide {
                 image: picture,
+                clip: false,
                 seconds: 1.0,
                 motion: SlideMotion::None,
                 transition: SlideTransition::Cut,
@@ -882,9 +926,19 @@ mod tests {
             },
             Slide {
                 image: upright,
+                clip: false,
                 seconds: 1.0,
                 motion: SlideMotion::ZoomOut,
                 transition: SlideTransition::Wipe,
+                text: None,
+            },
+            // A clip of one second fills a scene of two by starting over.
+            Slide {
+                image: clip.clone(),
+                clip: true,
+                seconds: 2.0,
+                motion: SlideMotion::ZoomIn,
+                transition: SlideTransition::Cut,
                 text: None,
             },
         ];
@@ -913,7 +967,7 @@ mod tests {
         let info = probe_media_info(&output.to_string_lossy()).unwrap();
         let seconds = info.duration_seconds.unwrap();
 
-        assert!((seconds - 5.0).abs() < 0.15, "length was {seconds}");
+        assert!((seconds - 7.0).abs() < 0.15, "length was {seconds}");
         assert_eq!(info.resolution, Some((320, 180)));
 
         fs::remove_dir_all(&directory).unwrap();

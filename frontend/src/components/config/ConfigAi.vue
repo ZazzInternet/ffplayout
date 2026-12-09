@@ -11,15 +11,15 @@ import { useAuth } from '@/stores/auth'
 import { useIndex } from '@/stores/index'
 
 type Provider = Exclude<AiProvider, ''>
-type AiFunction = 'script' | 'voice' | 'image'
+type AiFunction = 'script' | 'voice' | 'image' | 'video'
 
-const FUNCTIONS: AiFunction[] = ['script', 'voice', 'image']
+const FUNCTIONS: AiFunction[] = ['script', 'voice', 'image', 'video']
 
-/** Anthropic writes scripts only; it offers neither voices nor pictures. */
-const PROVIDERS: { id: Provider; name: string; scriptOnly: boolean }[] = [
-    { id: 'anthropic', name: 'Anthropic (Claude)', scriptOnly: true },
-    { id: 'openai', name: 'OpenAI', scriptOnly: false },
-    { id: 'openrouter', name: 'OpenRouter', scriptOnly: false },
+/** What each provider is used for here. Video clips are ordered through OpenRouter only. */
+const PROVIDERS: { id: Provider; name: string; functions: AiFunction[] }[] = [
+    { id: 'anthropic', name: 'Anthropic (Claude)', functions: ['script'] },
+    { id: 'openai', name: 'OpenAI', functions: ['script', 'voice', 'image'] },
+    { id: 'openrouter', name: 'OpenRouter', functions: ['script', 'voice', 'image', 'video'] },
 ]
 
 const { t } = useI18n()
@@ -30,8 +30,13 @@ const settings = ref({} as AiSettings)
 const savedSettings = ref({} as AiSettings)
 const keys = reactive<Record<Provider, string>>({ anthropic: '', openai: '', openrouter: '' })
 const clear = reactive<Record<Provider, boolean>>({ anthropic: false, openai: false, openrouter: false })
-const models = reactive<Record<AiFunction, AiModel[]>>({ script: [], voice: [], image: [] })
-const loadingModels = reactive<Record<AiFunction, boolean>>({ script: false, voice: false, image: false })
+const models = reactive<Record<AiFunction, AiModel[]>>({ script: [], voice: [], image: [], video: [] })
+const loadingModels = reactive<Record<AiFunction, boolean>>({
+    script: false,
+    voice: false,
+    image: false,
+    video: false,
+})
 const loading = ref(true)
 const saving = ref(false)
 
@@ -39,6 +44,7 @@ const ready = computed<Record<AiFunction, boolean>>(() => ({
     script: isReady(savedSettings.value.script_provider, savedSettings.value.script_model),
     voice: isReady(savedSettings.value.voice_provider, savedSettings.value.voice_model),
     image: isReady(savedSettings.value.image_provider, savedSettings.value.image_model),
+    video: isReady(savedSettings.value.video_provider, savedSettings.value.video_model),
 }))
 
 useUnsavedGuard(isChanged, () => t('config.leaveUnsaved'))
@@ -101,6 +107,8 @@ async function save() {
                 voice_model: settings.value.voice_model,
                 image_provider: settings.value.image_provider,
                 image_model: settings.value.image_model,
+                video_provider: settings.value.video_provider,
+                video_model: settings.value.video_model,
             }),
         })
         savedSettings.value = cloneDeep(settings.value)
@@ -183,7 +191,7 @@ function providerChanged(target: AiFunction) {
                     >
                         <option value="">{{ t('ai.noProvider') }}</option>
                         <option
-                            v-for="provider in PROVIDERS.filter((item) => target === 'script' || !item.scriptOnly)"
+                            v-for="provider in PROVIDERS.filter((item) => item.functions.includes(target))"
                             :key="provider.id"
                             :value="provider.id"
                         >

@@ -317,6 +317,104 @@ fn text_scene(answer: &SceneAnswer) -> VideoScene {
     scene
 }
 
+const SHOTS_PROMPT: &str = "\
+You plan a short video that a video generation model films as consecutive clips, which are \
+then joined into one video. You receive a description written by the author, the number of \
+clips and their length.
+
+Rules:
+- Follow the description faithfully. Add detail that helps the model film it, but no \
+unrelated elements.
+- Write one prompt per clip, in English: subject, action, setting, camera, lighting, style.
+- The clips follow one another like one continuous scene. Repeat the full description of the \
+main subject and of the setting in every prompt, so that they look the same in every clip, \
+and let the action progress from clip to clip.
+- No on-screen text, captions, subtitles, logos or brand names in any prompt.
+- The narration is in the language of the description, one continuous text for the whole \
+video, natural to speak aloud. Use only facts from the description; never invent prices, \
+dates, phone numbers or conditions. Respect the word limit you are given.
+
+Answer with one JSON object and nothing else:
+{\"shots\": [\"\"], \"narration\": \"\"}";
+
+const MAX_SHOT_CHARS: usize = 1_500;
+
+/// What a video model is asked to film, clip by clip.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShotPlan {
+    pub shots: Vec<String>,
+    pub narration: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ShotsAnswer {
+    #[serde(default)]
+    shots: Vec<String>,
+    #[serde(default)]
+    narration: String,
+}
+
+/// Lets a model turn a description into one prompt per clip and, when
+/// wanted, a narration. An unusable answer is asked for once more.
+pub async fn write_shots(
+    service: &AiService,
+    endpoints: &AiEndpoints,
+    briefing: &str,
+    clips: usize,
+    seconds: f64,
+    narration: bool,
+) -> Result<ShotPlan, AiError> {
+    let word_limit = (seconds * WORDS_PER_SECOND).floor() as u32;
+    let wanted = if narration {
+        format!("Write a narration of at most {word_limit} words.")
+    } else {
+        "No narration is wanted: return an empty narration.".to_string()
+    };
+    let question = format!(
+        "Clips: {clips}\nLength of the whole video: {seconds} seconds\n{wanted}\n\n\
+         Description by the author:\n{}\n",
+        briefing.trim()
+    );
+
+    for _ in 0..2 {
+        let answer = complete(service, endpoints, SHOTS_PROMPT, &question, &[]).await?;
+
+        if let Some(plan) = parse_shots(&answer, clips, narration) {
+            return Ok(plan);
+        }
+    }
+
+    Err(AiError::InvalidAnswer(
+        "the model did not return a usable plan for the clips".to_string(),
+    ))
+}
+
+fn parse_shots(answer: &str, clips: usize, narration: bool) -> Option<ShotPlan> {
+    let start = answer.find('{')?;
+    let end = answer.rfind('}').filter(|end| *end > start)?;
+    let parsed: ShotsAnswer = serde_json::from_str(&answer[start..=end]).ok()?;
+    let mut shots: Vec<String> = parsed
+        .shots
+        .iter()
+        .map(|shot| shot.trim().chars().take(MAX_SHOT_CHARS).collect::<String>())
+        .filter(|shot| !shot.is_empty())
+        .take(clips)
+        .collect();
+    let last = shots.last()?.clone();
+
+    // A plan with too few shots lets its last one run on.
+    shots.resize(clips, last);
+
+    Some(ShotPlan {
+        shots,
+        narration: if narration {
+            parsed.narration.trim().to_string()
+        } else {
+            String::new()
+        },
+    })
+}
+
 /// A script without an AI service, for a video without pictures: every
 /// sentence of the description becomes a scene, and the description itself
 /// is the narration.
@@ -626,6 +724,54 @@ mod tests {
                 .is_err()
         );
         assert!(server.requests().is_empty());
+    }
+
+    #[tokio::test]
+    async fn shots_are_planned_one_per_clip() {
+        let server = TestServer::start(vec![
+            anthropic_reply("no plan"),
+            anthropic_reply(
+                r#"{"shots": [" a monkey at a desk ", "", "the monkey points at a screen"], "narration": " Monitoramos sua rede. "}"#,
+            ),
+        ])
+        .await;
+
+        let plan = write_shots(
+            &service(),
+            &server.endpoints,
+            "um macaco no NOC",
+            4,
+            30.0,
+            true,
+        )
+        .await
+        .unwrap();
+        let body: Value = serde_json::from_str(&server.requests()[0].body).unwrap();
+
+        assert_eq!(
+            plan.shots,
+            vec![
+                "a monkey at a desk",
+                "the monkey points at a screen",
+                "the monkey points at a screen",
+                "the monkey points at a screen"
+            ]
+        );
+        assert_eq!(plan.narration, "Monitoramos sua rede.");
+        assert_eq!(server.requests().len(), 2);
+        assert!(
+            body["messages"][0]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("Clips: 4")
+        );
+        assert!(parse_shots(r#"{"shots": []}"#, 2, false).is_none());
+        assert_eq!(
+            parse_shots(r#"{"shots": ["a"], "narration": "x"}"#, 1, false)
+                .unwrap()
+                .narration,
+            ""
+        );
     }
 
     #[test]

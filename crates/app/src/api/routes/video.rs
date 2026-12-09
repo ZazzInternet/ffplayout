@@ -20,15 +20,16 @@ use crate::{
     player::controller::ChannelManager,
     utils::{
         ai::{
-            AiEndpoints, AiFunction, AiModel, ImageShape, ScriptRequest, ScriptRevision,
-            VideoScript, draw_image, list_models, list_voices, plain_script, required_service,
-            speak, write_script,
+            AiEndpoints, AiFunction, AiModel, ClipPatience, ImageShape, ScriptRequest,
+            ScriptRevision, VideoScript, clip_model, draw_image, list_models, list_voices,
+            plain_script, required_service, speak, write_script,
         },
         errors::ServiceError,
         video::{
-            AssetKind, RenderFormat, RenderStatus, forget_render, list_music, make_backdrop,
-            media_seconds, pictures_for_model, project_folder, remove_project_files, render_status,
-            start_render, store_asset, store_drawn_picture, stored_file,
+            AssetKind, ClipServices, MAX_CLIPS, RenderFormat, RenderStatus, forget_render,
+            list_music, make_backdrop, media_seconds, pictures_for_model, project_folder,
+            remove_project_files, render_status, start_clips, start_render, store_asset,
+            store_drawn_picture, stored_file,
         },
     },
 };
@@ -59,6 +60,8 @@ pub struct AiSettingsResponse {
     voice_model: String,
     image_provider: String,
     image_model: String,
+    video_provider: String,
+    video_model: String,
 }
 
 impl From<AiSettings> for AiSettingsResponse {
@@ -73,6 +76,8 @@ impl From<AiSettings> for AiSettingsResponse {
             voice_model: settings.voice_model,
             image_provider: settings.image_provider,
             image_model: settings.image_model,
+            video_provider: settings.video_provider,
+            video_model: settings.video_model,
         }
     }
 }
@@ -93,6 +98,8 @@ pub struct UpdateAiSettings {
     voice_model: String,
     image_provider: String,
     image_model: String,
+    video_provider: String,
+    video_model: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -110,6 +117,12 @@ pub struct VideoOptions {
     voice: bool,
     /// An AI service draws the pictures of videos made from text alone.
     image: bool,
+    /// An AI service generates video clips from a description.
+    video: bool,
+    /// Clip lengths in seconds the video model offers; empty when unknown.
+    clip_seconds: Vec<u32>,
+    /// Most clips one video is made of.
+    max_clips: usize,
     voices: Vec<String>,
     /// Music of the channel as paths below its storage.
     music: Vec<String>,
@@ -226,6 +239,7 @@ pub async fn update_ai_settings(
         &data.script_provider,
         &data.voice_provider,
         &data.image_provider,
+        &data.video_provider,
     ] {
         if !provider.is_empty() && AiProvider::parse(provider).is_none() {
             return Err(ServiceError::BadRequest(format!(
@@ -252,8 +266,23 @@ pub async fn update_ai_settings(
         )));
     }
 
-    if data.script_model.len() > 200 || data.voice_model.len() > 200 || data.image_model.len() > 200
-    {
+    let films = AiProvider::parse(&data.video_provider).is_none_or(AiProvider::films);
+
+    if !films {
+        return Err(ServiceError::BadRequest(format!(
+            "{} generates no video here; use openrouter",
+            data.video_provider
+        )));
+    }
+
+    let models = [
+        &data.script_model,
+        &data.voice_model,
+        &data.image_model,
+        &data.video_model,
+    ];
+
+    if models.iter().any(|model| model.len() > 200) {
         return Err(ServiceError::BadRequest(
             "a model name is too long".to_string(),
         ));
@@ -297,6 +326,8 @@ pub async fn update_ai_settings(
     settings.voice_model = data.voice_model.trim().to_string();
     settings.image_provider = data.image_provider;
     settings.image_model = data.image_model.trim().to_string();
+    settings.video_provider = data.video_provider;
+    settings.video_model = data.video_model.trim().to_string();
 
     handles::update_ai_settings(&state.pool, settings.clone()).await?;
 
@@ -325,6 +356,7 @@ pub async fn get_ai_models(
         "script" => AiFunction::Script,
         "voice" => AiFunction::Voice,
         "image" => AiFunction::Image,
+        "video" => AiFunction::Video,
         _ => return Err(ServiceError::BadRequest("unknown function".to_string())),
     };
     let settings = handles::select_ai_settings(&state.pool).await?;
@@ -367,11 +399,22 @@ pub async fn get_video_options(
     };
 
     let root = storage_root(&state, channel).await?;
+    let video_service = settings.video_service();
+    let clip_seconds = match &video_service {
+        Some(service) => clip_model(service, &AiEndpoints::default())
+            .await
+            .map(|model| model.durations)
+            .unwrap_or_default(),
+        None => Vec::new(),
+    };
 
     Ok(Json(VideoOptions {
         script: settings.script_service().is_some(),
         voice: voice_service.is_some(),
         image: settings.image_service().is_some(),
+        video: video_service.is_some(),
+        clip_seconds,
+        max_clips: MAX_CLIPS,
         voices,
         music: list_music(&root).await?,
     }))
@@ -708,6 +751,58 @@ pub async fn write_video_script(
         .ok_or_else(|| not_found(channel, id))?;
 
     Ok(Json(view(&state, project).await?))
+}
+
+/// **Let an AI service generate the clips of a video project**
+///
+/// The video model films the description of the project as one or more
+/// clips, which become the scenes of the project. This runs in the
+/// background and takes minutes; the status tells how far it is, with the
+/// stage `clips`. Every clip is charged by the provider. With an AI service
+/// for the script, it plans the clips and, when wanted, writes a narration.
+///
+/// ```BASH
+/// curl -X POST http://127.0.0.1:8787/api/video/1/3/clips -H 'Content-Type: application/json' \
+/// -d '{ "narration": false }' -H 'Authorization: Bearer <TOKEN>'
+/// ```
+pub async fn generate_video_clips(
+    State(state): State<AppState>,
+    Path((channel, id)): Path<(i32, i32)>,
+    user: AuthUser,
+    details: AuthDetails<Role>,
+    Json(options): Json<ScriptOptions>,
+) -> Result<Json<RenderStatus>, ServiceError> {
+    authorize(&user, &details, channel)?;
+
+    let project = project_of(&state, channel, id).await?;
+    let settings = handles::select_ai_settings(&state.pool).await?;
+    let services = ClipServices {
+        video: required_service(settings.video_service(), "video clips")?,
+        script: settings.script_service(),
+        endpoints: AiEndpoints::default(),
+        patience: ClipPatience::default(),
+    };
+    let manager = channel_manager(&state, channel).await?;
+    let (root, format) = {
+        let config = manager.config.read().await;
+
+        (
+            config.channel.storage.clone(),
+            RenderFormat::of_channel(&config),
+        )
+    };
+
+    start_clips(
+        state.pool.clone(),
+        root,
+        format,
+        project,
+        services,
+        options.narration,
+    )
+    .await?;
+
+    Ok(Json(render_status(channel, id)))
 }
 
 /// **Let an AI voice speak the narration of a video project**

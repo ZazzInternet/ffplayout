@@ -306,6 +306,8 @@ declare global {
         voice_model: string
         image_provider: AiProvider
         image_model: string
+        video_provider: AiProvider
+        video_model: string
     }
 
     interface AiModel {
@@ -340,6 +342,8 @@ declare global {
 
     interface VideoRenderStatus {
         state: 'idle' | 'rendering' | 'done' | 'failed'
+        /** `clips` while an AI service generates clips, `video` while rendering. */
+        stage: string
         /** Finished share of the video from 0 to 1. */
         progress: number
         error: string
@@ -368,6 +372,11 @@ declare global {
         voice: boolean
         /** An AI service draws the pictures of videos made from text alone. */
         image: boolean
+        /** An AI service generates video clips from a description. */
+        video: boolean
+        /** Clip lengths in seconds the video model offers; empty when unknown. */
+        clip_seconds: number[]
+        max_clips: number
         voices: string[]
         music: string[]
     }

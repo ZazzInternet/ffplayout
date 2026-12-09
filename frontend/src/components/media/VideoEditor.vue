@@ -19,7 +19,7 @@ const emit = defineEmits<{ close: [] }>()
 type Sound = 'narration' | 'upload' | 'music' | 'silent'
 /** A picture of the video: stored on the server, or still to be sent. */
 type Picture = { key: string; url: string; path?: string; file?: File }
-type Stage = 'pictures' | 'script' | 'voice' | 'render'
+type Stage = 'pictures' | 'script' | 'clips' | 'voice' | 'render'
 
 const LENGTHS = [15, 30, 60]
 const MIN_SECONDS = 5
@@ -41,7 +41,7 @@ const seconds = ref(30)
 const briefing = ref('')
 const pictures = ref<Picture[]>([])
 /** Where the pictures come from: the author, or made from the text alone. */
-const source = ref<'pictures' | 'text'>('pictures')
+const source = ref<'pictures' | 'text' | 'ai'>('pictures')
 const sound = ref<Sound>('silent')
 const voice = ref('')
 const voiceFile = ref<File>()
@@ -69,6 +69,16 @@ let alive = true
 const options = computed(() => videos.options)
 const customLength = computed(() => !LENGTHS.includes(seconds.value))
 const stages = computed<Stage[]>(() => {
+    if (source.value === 'ai') {
+        const list: Stage[] = ['clips']
+
+        if (sound.value === 'narration' && options.value.voice && options.value.script) list.push('voice')
+
+        list.push('render')
+
+        return list
+    }
+
     const list: Stage[] = ['pictures']
 
     if (options.value.script || source.value === 'text') list.push('script')
@@ -85,7 +95,8 @@ const problem = computed(() => {
     if (!(seconds.value >= MIN_SECONDS && seconds.value <= MAX_SECONDS)) {
         return t('video.needLength', { min: MIN_SECONDS, max: MAX_SECONDS })
     }
-    if ((options.value.script || source.value === 'text') && !briefing.value.trim()) {
+    if (source.value === 'ai' && !options.value.video) return t('video.noVideoService')
+    if ((options.value.script || source.value !== 'pictures') && !briefing.value.trim()) {
         return t('video.needBriefing')
     }
     if (sound.value === 'narration' && !voice.value) return t('video.needVoice')
@@ -99,6 +110,15 @@ const hasUploadedVoice = computed(() => {
     const audio = result.value?.audio ?? props.project?.audio
 
     return Boolean(audio?.voice_file && !audio.spoken_narration)
+})
+/** How many clips the AI model films for the chosen length, and how long each is. */
+const clipPlan = computed(() => {
+    const offered = options.value.clip_seconds.filter((length) => length <= Math.ceil(seconds.value))
+    const each = offered.length ? Math.max(...offered) : Math.min(...options.value.clip_seconds, Infinity)
+
+    if (!Number.isFinite(each) || each <= 0) return { count: 0, each: 0 }
+
+    return { count: Math.min(options.value.max_clips, Math.max(1, Math.ceil(seconds.value / each))), each }
 })
 const sceneTotal = computed(() => scenes.value.reduce((sum, scene) => sum + (Number(scene.seconds) || 0), 0))
 /** Seconds by which the spoken track is longer than the video. */
@@ -131,9 +151,10 @@ onMounted(async () => {
     name.value = project.name
     seconds.value = project.seconds
     briefing.value = project.briefing
-    // Pictures the generator made itself mark a video made from text alone.
+    // Files the generator made itself mark a video made without own
+    // pictures: clips for a video by AI, pictures for one from text alone.
     if (project.images.length > 0 && project.images.every((path) => fileName(path).startsWith('generated-'))) {
-        source.value = 'text'
+        source.value = project.images.every(isClip) ? 'ai' : 'text'
     } else {
         pictures.value = project.images.map((path) => ({ key: path, path, url: '' }))
     }
@@ -169,6 +190,10 @@ function errorMessage(error: unknown) {
     return error instanceof Error ? error.message : String(error)
 }
 
+function isClip(path: string) {
+    return path.toLowerCase().endsWith('.mp4')
+}
+
 function fileName(path: string) {
     return path.split('/').pop() ?? path
 }
@@ -176,7 +201,7 @@ function fileName(path: string) {
 /** Stored pictures are shown through short-lived links, fetched once. */
 async function loadThumbnails(paths: string[]) {
     for (const path of paths) {
-        if (thumbnails.has(path)) continue
+        if (thumbnails.has(path) || isClip(path)) continue
 
         try {
             thumbnails.set(path, await createFilePreviewUrl(props.channel, path))
@@ -307,7 +332,7 @@ async function produce() {
         // A video from text alone starts without pictures; the server makes
         // new ones together with the script.
         const fromText = source.value === 'text'
-        const shown = fromText ? [] : pictures.value
+        const shown = source.value === 'pictures' ? pictures.value : []
         const storedPaths = shown.flatMap((picture) => (picture.path ? [picture.path] : []))
         let project = await videos.save(
             props.channel,
@@ -346,7 +371,20 @@ async function produce() {
 
         loadThumbnails(project.images)
 
-        if (options.value.script || fromText) {
+        if (source.value === 'ai') {
+            stage.value = 'clips'
+            progress.value = 0
+
+            await videos.generateClips(props.channel, project.id, sound.value === 'narration')
+
+            const status = await waitForRender(project.id)
+
+            if (status.state !== 'done') {
+                throw new Error(status.error || t('video.clipsFailed'))
+            }
+
+            project = await videos.get(props.channel, project.id)
+        } else if (options.value.script || fromText) {
             stage.value = 'script'
             project = await videos.writeScript(props.channel, project.id, sound.value === 'narration')
         } else if (project.scenes.length === 0) {
@@ -519,7 +557,15 @@ function fitToVoice() {
             <div v-if="!options.script" class="alert alert-soft alert-info text-sm">
                 <i class="bi-info-circle" aria-hidden="true" />
                 <span>
-                    {{ t(source === 'text' ? 'video.noScriptServiceText' : 'video.noScriptService') }}
+                    {{
+                        t(
+                            source === 'ai'
+                                ? 'video.noScriptServiceAi'
+                                : source === 'text'
+                                  ? 'video.noScriptServiceText'
+                                  : 'video.noScriptService',
+                        )
+                    }}
                     <RouterLink v-if="authStore.role === 'global_admin'" :to="{ name: 'settings-ai' }" class="link">
                         {{ t('video.openAiSettings') }}
                     </RouterLink>
@@ -561,9 +607,28 @@ function fitToVoice() {
                         <i class="bi-fonts" aria-hidden="true" />
                         {{ t('video.sourceText') }}
                     </button>
+                    <button
+                        type="button"
+                        class="btn join-item btn-sm"
+                        :class="{ 'btn-primary': source === 'ai' }"
+                        :aria-pressed="source === 'ai'"
+                        @click="source = 'ai'"
+                    >
+                        <i class="bi-stars" aria-hidden="true" />
+                        {{ t('video.sourceAi') }}
+                    </button>
                 </div>
                 <p v-if="source === 'text'" class="label whitespace-normal">
                     {{ t(options.image ? 'video.sourceTextDrawn' : 'video.sourceTextPlain') }}
+                </p>
+                <p v-else-if="source === 'ai' && !options.video" class="label whitespace-normal text-warning">
+                    {{ t('video.noVideoService') }}
+                </p>
+                <p v-else-if="source === 'ai'" class="label whitespace-normal">
+                    {{ t('video.sourceAiHelp') }}
+                    <strong v-if="clipPlan.each">
+                        {{ t('video.clipPlan', { count: clipPlan.count, seconds: clipPlan.each }) }}
+                    </strong>
                 </p>
             </fieldset>
 
@@ -647,15 +712,25 @@ function fitToVoice() {
             </fieldset>
 
             <fieldset class="fieldset">
-                <legend class="fieldset-legend">{{ t('video.briefing') }}</legend>
+                <legend class="fieldset-legend">
+                    {{ t(source === 'ai' ? 'video.briefingAi' : 'video.briefing') }}
+                </legend>
                 <textarea
                     v-model="briefing"
                     class="textarea h-28 w-full"
                     maxlength="4000"
-                    :placeholder="t('video.briefingPlaceholder')"
+                    :placeholder="t(source === 'ai' ? 'video.briefingAiPlaceholder' : 'video.briefingPlaceholder')"
                 />
                 <p class="label whitespace-normal">
-                    {{ t(source === 'text' ? 'video.briefingHelpText' : 'video.briefingHelp') }}
+                    {{
+                        t(
+                            source === 'ai'
+                                ? 'video.briefingHelpAi'
+                                : source === 'text'
+                                  ? 'video.briefingHelpText'
+                                  : 'video.briefingHelp',
+                        )
+                    }}
                 </p>
             </fieldset>
 
@@ -801,16 +876,20 @@ function fitToVoice() {
                         aria-hidden="true"
                     />
                     {{ t(item === 'script' && source === 'text' ? 'video.stage.scriptText' : `video.stage.${item}`) }}
-                    <span v-if="item === 'render' && stage === 'render'">{{ Math.round(progress * 100) }}%</span>
+                    <span v-if="item === stage && (item === 'render' || item === 'clips')">
+                        {{ Math.round(progress * 100) }}%
+                    </span>
                 </li>
             </ul>
             <progress
-                v-if="stage === 'render'"
+                v-if="stage === 'render' || stage === 'clips'"
                 class="progress w-full max-w-md progress-primary"
                 :value="progress"
                 max="1"
             />
-            <p class="max-w-md text-center text-xs text-base-content/70">{{ t('video.workingHelp') }}</p>
+            <p class="max-w-md text-center text-xs text-base-content/70">
+                {{ t(stage === 'clips' ? 'video.clipsHelp' : 'video.workingHelp') }}
+            </p>
         </div>
 
         <!-- Step 2: watch, correct, done -->
@@ -845,7 +924,9 @@ function fitToVoice() {
                 </div>
 
                 <div class="flex flex-col gap-3">
-                    <p class="text-sm text-base-content/70">{{ t('video.reviewHelp') }}</p>
+                    <p class="text-sm text-base-content/70">
+                        {{ t(source === 'ai' ? 'video.reviewHelpAi' : 'video.reviewHelp') }}
+                    </p>
 
                     <ol class="flex flex-col gap-2">
                         <li
@@ -854,8 +935,15 @@ function fitToVoice() {
                             class="flex flex-col gap-2 rounded-box border border-base-content/20 p-2"
                         >
                             <div class="flex items-center gap-2">
+                                <span
+                                    v-if="isClip(scene.image)"
+                                    class="flex h-12 w-20 shrink-0 items-center justify-center rounded bg-base-200"
+                                    :title="t('video.clipNumber', { number: index + 1 })"
+                                >
+                                    <i class="bi-film text-xl" aria-hidden="true" />
+                                </span>
                                 <img
-                                    v-if="thumbnail(scene.image)"
+                                    v-else-if="thumbnail(scene.image)"
                                     :src="thumbnail(scene.image)"
                                     :alt="t('video.pictureNumber', { number: index + 1 })"
                                     class="h-12 w-20 shrink-0 rounded bg-base-200 object-contain"
@@ -949,7 +1037,7 @@ function fitToVoice() {
                         {{ t('video.applyChanges') }}
                     </button>
 
-                    <fieldset v-if="options.script" class="fieldset rounded-box bg-base-200 p-3">
+                    <fieldset v-if="options.script && source !== 'ai'" class="fieldset rounded-box bg-base-200 p-3">
                         <legend class="fieldset-legend">{{ t('video.redoTitle') }}</legend>
                         <div class="flex gap-2">
                             <input

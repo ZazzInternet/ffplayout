@@ -1069,6 +1069,24 @@ export default {
         openPlayer: 'Open the player',
     },
     video: {
+        reviewHelpAi:
+            'Watch the video. You can put a text on each clip and change its time here; that does not film the clips again.',
+        clipNumber: 'Clip {number}',
+        clipsHelp: 'The AI model is filming. This takes a few minutes per clip. Keep this page open.',
+        clipsFailed: 'The clips could not be generated.',
+        briefingHelpAi:
+            'Describe the scene: who, where, what happens. Do not ask for text in the picture; add texts in the next step, where they are written exactly.',
+        briefingAiPlaceholder:
+            'A monkey sitting in a network operations centre, watching the network on a wall of screens.',
+        briefingAi: 'What should the video show?',
+        noScriptServiceAi:
+            'No AI service writes scripts yet. Every clip is filmed from your description as written, and there is no narration text.',
+        noVideoService:
+            'No AI service for video is set up yet. An administrator sets it up under System → AI services.',
+        clipPlan: 'This length needs {count} clip(s) of {seconds} s.',
+        sourceAiHelp:
+            'An AI model films what you describe. This takes several minutes, and every clip is charged by the provider.',
+        sourceAi: 'Video by AI',
         briefingHelpText:
             'Write the message as it must appear. Prices, dates and phone numbers are taken exactly from this text.',
         noScriptServiceText:
@@ -1147,6 +1165,7 @@ export default {
         needAudioFile: 'Choose the audio file of your recording.',
         needMusic: 'Choose or send the music.',
         stage: {
+            clips: 'Filming the clips with AI',
             scriptText: 'Writing the script and making the pictures',
             pictures: 'Sending the pictures',
             script: 'Writing the script',
@@ -1207,6 +1226,9 @@ export default {
         done: 'Done',
     },
     ai: {
+        videoHelp:
+            'Films video clips from a description, for videos made by AI. Charged per second of video and much more expensive than pictures. Available through OpenRouter.',
+        video: 'Video',
         imageHelp:
             'Draws the backgrounds of videos made from text alone. Each picture is charged by the provider. Without this service such videos get coloured backgrounds. Anthropic draws no pictures.',
         image: 'Pictures',

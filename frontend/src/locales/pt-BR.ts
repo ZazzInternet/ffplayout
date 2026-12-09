@@ -1078,6 +1078,23 @@ export default {
         openPlayer: 'Abrir o player',
     },
     video: {
+        reviewHelpAi:
+            'Assista ao vídeo. Você pode pôr um texto em cada clipe e mudar o tempo aqui; isso não filma os clipes de novo.',
+        clipNumber: 'Clipe {number}',
+        clipsHelp: 'O modelo de IA está filmando. Leva alguns minutos por clipe. Mantenha esta página aberta.',
+        clipsFailed: 'Não foi possível gerar os clipes.',
+        briefingHelpAi:
+            'Descreva a cena: quem, onde, o que acontece. Não peça texto dentro da imagem; os textos entram na próxima etapa, escritos exatamente.',
+        briefingAiPlaceholder: 'Um macaco sentado em uma sala de NOC, monitorando a rede em uma parede de telas.',
+        briefingAi: 'O que o vídeo deve mostrar?',
+        noScriptServiceAi:
+            'Ainda não há um serviço de IA para escrever o roteiro. Cada clipe é filmado com a sua descrição como está, e não há texto de locução.',
+        noVideoService:
+            'Ainda não há um serviço de IA para vídeo. Um administrador configura em Sistema → Serviços de IA.',
+        clipPlan: 'Esta duração usa {count} clipe(s) de {seconds} s.',
+        sourceAiHelp:
+            'Um modelo de IA filma o que você descrever. Isso leva alguns minutos, e cada clipe é cobrado pelo provedor.',
+        sourceAi: 'Vídeo por IA',
         briefingHelpText:
             'Escreva a mensagem como ela deve aparecer. Preços, datas e telefones são usados exatamente como estão neste texto.',
         noScriptServiceText:
@@ -1157,6 +1174,7 @@ export default {
         needAudioFile: 'Escolha o arquivo de áudio da sua gravação.',
         needMusic: 'Escolha ou envie a música.',
         stage: {
+            clips: 'Filmando os clipes com IA',
             scriptText: 'Escrevendo o roteiro e criando as imagens',
             pictures: 'Enviando as artes',
             script: 'Escrevendo o roteiro',
@@ -1217,6 +1235,9 @@ export default {
         done: 'Concluir',
     },
     ai: {
+        videoHelp:
+            'Filma clipes de vídeo a partir de uma descrição, para os vídeos feitos por IA. É cobrado por segundo de vídeo e custa bem mais que imagens. Disponível pela OpenRouter.',
+        video: 'Vídeo',
         imageHelp:
             'Cria os fundos dos vídeos feitos só com texto. Cada imagem é cobrada pelo provedor. Sem este serviço, esses vídeos usam fundos coloridos. A Anthropic não cria imagens.',
         image: 'Imagens',

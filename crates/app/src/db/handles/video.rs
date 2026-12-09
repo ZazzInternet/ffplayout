@@ -7,7 +7,7 @@ use crate::{
 
 pub async fn select_ai_settings(pool: &SqlitePool) -> Result<AiSettings, ProcessError> {
     const QUERY: &str = "SELECT anthropic_key, openai_key, openrouter_key, script_provider,
-        script_model, voice_provider, voice_model, image_provider, image_model FROM config_ai WHERE id = 1";
+        script_model, voice_provider, voice_model, image_provider, image_model, video_provider, video_model FROM config_ai WHERE id = 1";
 
     Ok(sqlx::query_as(QUERY).fetch_one(pool).await?)
 }
@@ -18,7 +18,8 @@ pub async fn update_ai_settings(
 ) -> Result<SqliteQueryResult, ProcessError> {
     const QUERY: &str = "UPDATE config_ai SET anthropic_key = $1, openai_key = $2,
         openrouter_key = $3, script_provider = $4, script_model = $5, voice_provider = $6,
-        voice_model = $7, image_provider = $8, image_model = $9 WHERE id = 1";
+        voice_model = $7, image_provider = $8, image_model = $9, video_provider = $10,
+        video_model = $11 WHERE id = 1";
 
     Ok(sqlx::query(QUERY)
         .bind(settings.anthropic_key)
@@ -30,6 +31,8 @@ pub async fn update_ai_settings(
         .bind(settings.voice_model)
         .bind(settings.image_provider)
         .bind(settings.image_model)
+        .bind(settings.video_provider)
+        .bind(settings.video_model)
         .execute(pool)
         .await?)
 }

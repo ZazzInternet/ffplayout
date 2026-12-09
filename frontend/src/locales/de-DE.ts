@@ -1081,6 +1081,24 @@ export default {
         openPlayer: 'Player öffnen',
     },
     video: {
+        reviewHelpAi:
+            'Das Video ansehen. Hier lässt sich auf jeden Clip ein Text setzen und seine Zeit ändern; die Clips werden dabei nicht neu gefilmt.',
+        clipNumber: 'Clip {number}',
+        clipsHelp: 'Das KI-Modell filmt. Das dauert einige Minuten je Clip. Diese Seite geöffnet lassen.',
+        clipsFailed: 'Die Clips konnten nicht erzeugt werden.',
+        briefingHelpAi:
+            'Die Szene beschreiben: wer, wo, was geschieht. Keinen Text im Bild verlangen; Texte kommen im nächsten Schritt hinzu und werden dort genau gesetzt.',
+        briefingAiPlaceholder:
+            'Ein Affe sitzt in einem Netzwerk-Kontrollraum und überwacht das Netz auf einer Wand aus Bildschirmen.',
+        briefingAi: 'Was soll das Video zeigen?',
+        noScriptServiceAi:
+            'Noch schreibt kein KI-Dienst Drehbücher. Jeder Clip wird nach der Beschreibung gefilmt, wie sie geschrieben ist, und es gibt keinen Sprechertext.',
+        noVideoService:
+            'Noch ist kein KI-Dienst für Video eingerichtet. Ein Administrator richtet ihn unter System → KI-Dienste ein.',
+        clipPlan: 'Diese Länge braucht {count} Clip(s) von {seconds} s.',
+        sourceAiHelp:
+            'Ein KI-Modell filmt, was beschrieben wird. Das dauert einige Minuten, und jeder Clip wird vom Anbieter berechnet.',
+        sourceAi: 'Video per KI',
         briefingHelpText:
             'Die Botschaft so schreiben, wie sie erscheinen soll. Preise, Termine und Telefonnummern werden genau aus diesem Text übernommen.',
         noScriptServiceText:
@@ -1160,6 +1178,7 @@ export default {
         needAudioFile: 'Die Audiodatei der Aufnahme wählen.',
         needMusic: 'Musik wählen oder senden.',
         stage: {
+            clips: 'Clips werden mit KI gefilmt',
             scriptText: 'Drehbuch wird geschrieben, Bilder werden erstellt',
             pictures: 'Bilder werden gesendet',
             script: 'Drehbuch wird geschrieben',
@@ -1220,6 +1239,9 @@ export default {
         done: 'Fertig',
     },
     ai: {
+        videoHelp:
+            'Filmt Videoclips nach einer Beschreibung, für Videos per KI. Wird je Sekunde Video berechnet und ist deutlich teurer als Bilder. Über OpenRouter verfügbar.',
+        video: 'Video',
         imageHelp:
             'Zeichnet die Hintergründe von Videos, die nur aus Text entstehen. Jedes Bild wird vom Anbieter berechnet. Ohne diesen Dienst erhalten solche Videos farbige Hintergründe. Anthropic zeichnet keine Bilder.',
         image: 'Bilder',

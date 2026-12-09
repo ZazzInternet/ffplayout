@@ -230,7 +230,8 @@ async fn ai_settings_are_for_admins_and_never_return_keys() {
 
     assert_eq!(
         before,
-        json!({"script": false, "voice": false, "image": false, "voices": [], "music": []})
+        json!({"script": false, "voice": false, "image": false, "video": false, "clip_seconds": [],
+            "max_clips": 6, "voices": [], "music": []})
     );
 
     for invalid in [
@@ -238,6 +239,8 @@ async fn ai_settings_are_for_admins_and_never_return_keys() {
         // Anthropic offers no speech.
         json!({"voice_provider": "anthropic", "voice_model": "x"}),
         json!({"image_provider": "anthropic", "image_model": "x"}),
+        // Video clips are ordered through OpenRouter only.
+        json!({"video_provider": "openai", "video_model": "x"}),
         json!({"script_provider": "anthropic", "secret": "x"}),
     ] {
         let response = send(
@@ -341,6 +344,19 @@ async fn script_and_narration_ask_for_ai_settings_first() {
     .await;
 
     assert_eq!(no_pictures.status(), StatusCode::BAD_REQUEST);
+
+    let no_video = send(
+        &fixture,
+        video_request(
+            "POST",
+            &format!("/api/video/1/{id}/clips"),
+            &user,
+            Some(json!({"narration": false})),
+        ),
+    )
+    .await;
+
+    assert_eq!(no_video.status(), StatusCode::BAD_REQUEST);
 
     let no_voice = send(
         &fixture,

@@ -134,6 +134,7 @@ pub fn routes() -> Router<AppState> {
                     post(add_video_asset).layer(DefaultBodyLimit::max(MAX_ASSET_REQUEST_SIZE)),
                 )
                 .route("/video/{channel}/{id}/script", post(write_video_script))
+                .route("/video/{channel}/{id}/clips", post(generate_video_clips))
                 .route("/video/{channel}/{id}/voice", post(speak_video_narration))
                 .route("/video/{channel}/{id}/render", post(render_video_project))
                 .route("/video/{channel}/{id}/status", get(get_video_render_status))
