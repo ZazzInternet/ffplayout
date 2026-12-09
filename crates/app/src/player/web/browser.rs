@@ -27,7 +27,7 @@ use tokio::{
 };
 use uuid::Uuid;
 
-use crate::db::models::WebPage;
+use crate::{db::models::WebPage, utils::find_program};
 
 use super::{Geometry, cdp::Cdp, relay::Relay};
 
@@ -80,12 +80,6 @@ impl Tools {
             pulseaudio: find_program("pulseaudio"),
         })
     }
-}
-
-fn find_program(name: &str) -> Option<PathBuf> {
-    env::split_paths(&env::var_os("PATH")?)
-        .map(|directory| directory.join(name))
-        .find(|candidate| candidate.is_file())
 }
 
 /// Private working directory of one session, removed when the session ends.

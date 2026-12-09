@@ -38,6 +38,7 @@ ff-engine = { path = "../engine", default-features = false, features = [
     "tokio",
 ] }
 
+base64 = "0.22"
 axum = { version = "0.8", default-features = false, features = [
     "form",
     "http1",

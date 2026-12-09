@@ -8,6 +8,7 @@ use crate::{
     api::{auth, routes::*, state::AppState},
     file::MAX_UPLOAD_REQUEST_SIZE,
     sse,
+    utils::video::MAX_ASSET_REQUEST_SIZE,
 };
 
 fn auth_routes() -> Router<AppState> {
@@ -115,6 +116,29 @@ pub fn routes() -> Router<AppState> {
                 )
                 .route("/user", post(add_user))
                 .route("/users", get(get_users))
+                .route("/global/ai", get(get_ai_settings).put(update_ai_settings))
+                .route("/global/ai/models", get(get_ai_models))
+                .route(
+                    "/video/{id}",
+                    get(get_video_projects).post(add_video_project),
+                )
+                .route("/video/{id}/options", get(get_video_options))
+                .route(
+                    "/video/{channel}/{id}",
+                    get(get_video_project)
+                        .put(update_video_project)
+                        .delete(delete_video_project),
+                )
+                .route(
+                    "/video/{channel}/{id}/asset",
+                    post(add_video_asset).layer(DefaultBodyLimit::max(MAX_ASSET_REQUEST_SIZE)),
+                )
+                .route("/video/{channel}/{id}/clips", post(generate_video_clips))
+                .route("/video/{channel}/{id}/scene", post(film_video_scene))
+                .route("/video/{channel}/{id}/revise", post(revise_video))
+                .route("/video/{channel}/{id}/voice", post(speak_video_narration))
+                .route("/video/{channel}/{id}/render", post(render_video_project))
+                .route("/video/{channel}/{id}/status", get(get_video_render_status))
                 .route("/web/{id}", get(get_web_pages).post(add_web_page))
                 .route("/web/{id}/test", post(test_web_page))
                 .route(

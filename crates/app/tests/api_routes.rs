@@ -32,6 +32,8 @@ mod library;
 mod playlist;
 #[path = "api/users.rs"]
 mod users;
+#[path = "api/video.rs"]
+mod video;
 #[path = "api/web.rs"]
 mod web;
 

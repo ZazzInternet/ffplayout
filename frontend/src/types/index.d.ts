@@ -293,6 +293,115 @@ declare global {
         preroll: number
     }
 
+    type AiProvider = '' | 'anthropic' | 'openai' | 'openrouter'
+
+    /** AI services of the video generator; the keys stay on the server. */
+    interface AiSettings {
+        anthropic_key_set: boolean
+        openai_key_set: boolean
+        openrouter_key_set: boolean
+        script_provider: AiProvider
+        script_model: string
+        voice_provider: AiProvider
+        voice_model: string
+        video_provider: AiProvider
+        video_model: string
+    }
+
+    interface AiModel {
+        id: string
+        name: string
+    }
+
+    interface VideoScene {
+        /** Clip below the storage of the channel. */
+        image: string
+        /** What the clip was filmed from. */
+        prompt: string
+        seconds: number
+        motion: 'none' | 'zoom_in' | 'zoom_out' | 'pan_left' | 'pan_right'
+        transition: 'cut' | 'fade' | 'slide' | 'wipe' | 'zoom'
+        text: string
+        text_position: 'top' | 'center' | 'bottom'
+        text_size: 'small' | 'medium' | 'large'
+        text_color: string
+        text_boxed: boolean
+    }
+
+    interface VideoAudio {
+        narration: string
+        voice: string
+        /** Spoken track below the storage; empty for none. */
+        voice_file: string
+        /** The narration text the spoken track was generated from. */
+        spoken_narration: string
+        /** How the AI voice speaks: language, accent, tone. */
+        voice_style: string
+        /** Recording below the storage whose voice the narration uses; empty for none. */
+        voice_sample: string
+        /** Voice, style and sample the spoken track was made with. */
+        spoken_as: string
+        /** Music below the storage; empty for none. */
+        music: string
+        music_volume: number
+    }
+
+    interface VideoRenderStatus {
+        state: 'idle' | 'rendering' | 'done' | 'failed'
+        /** `clips` while an AI service generates clips, `video` while rendering. */
+        stage: string
+        /** Finished share of the video from 0 to 1. */
+        progress: number
+        error: string
+    }
+
+    interface VideoProject {
+        id: number
+        channel_id: number
+        name: string
+        /** Length of the video in seconds. */
+        seconds: number
+        briefing: string
+        /** Reference pictures, such as a logo, below the storage. */
+        images: string[]
+        scenes: VideoScene[]
+        audio: VideoAudio
+        /** Rendered file below the storage; empty before the first render. */
+        output: string
+        updated_at: string
+        voice_seconds: number | null
+        /** What the clips of the project have cost so far, in US dollars. */
+        cost: number
+        render: VideoRenderStatus
+    }
+
+    /** What the video generator offers with the current AI settings. */
+    interface VideoOptions {
+        script: boolean
+        voice: boolean
+        /** An AI service films video clips from a description. */
+        video: boolean
+        /** Clip lengths in seconds the video model offers; empty when unknown. */
+        clip_seconds: number[]
+        /** US dollars per second of video; null when the provider names none. */
+        clip_price: number | null
+        /** Most clips filmed in one go. */
+        max_clips: number
+        max_scenes: number
+        /** What the clips of the channel have cost this month, in US dollars. */
+        cost_month: number
+        voices: string[]
+        /** The speech model follows instructions on how to speak. */
+        voice_style: boolean
+        /** The speech model can speak with the voice of a recording. */
+        voice_cloning: boolean
+        /** Languages the provider documents for the speech model. */
+        voice_languages: string[]
+        /** Voice recordings of the channel. */
+        samples: string[]
+        music: string[]
+    }
+
     interface WebPageTest {
         success: boolean
         error: string | null

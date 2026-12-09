@@ -14,6 +14,7 @@ use tokio::fs;
 
 use serde::{Deserialize, Deserializer, de};
 
+pub mod ai;
 pub mod args_parse;
 pub mod channels;
 pub mod config;
@@ -35,6 +36,7 @@ pub mod system;
 pub mod task_runner;
 pub mod text;
 pub mod time_machine;
+pub mod video;
 
 use crate::{
     ARGS,
@@ -45,6 +47,13 @@ use crate::{
         logging::{log_file_path, remove_html, timestamps_to_timezone},
     },
 };
+
+/// Looks a program up in the directories of `PATH`.
+pub fn find_program(name: &str) -> Option<PathBuf> {
+    env::split_paths(&env::var_os("PATH")?)
+        .map(|directory| directory.join(name))
+        .find(|candidate| candidate.is_file())
+}
 
 pub fn public_path() -> PathBuf {
     let config = GLOBAL_SETTINGS.get().unwrap();

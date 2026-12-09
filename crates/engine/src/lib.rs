@@ -33,6 +33,7 @@ mod input;
 mod loudness_preview;
 mod output;
 mod playout;
+mod slideshow;
 mod utils;
 
 pub use analysis::audio_level::{AudioFrameCallback, AudioLevel, AudioLevelCallback};
@@ -62,6 +63,10 @@ pub use output::parallel::{
 pub use output::resolved_variant_playlist_path;
 use output::{FrameOutput, Output, PlaybackStopped};
 use playout::{PlaybackRestart, PlaybackSkipped, Timeline, write_fallback};
+pub use slideshow::{
+    Slide, SlideMotion, SlideText, SlideTextPosition, SlideTextSize, SlideTransition,
+    SlideshowAudio, SlideshowCommand, SlideshowSpec, slideshow_progress_seconds,
+};
 pub use utils::{
     clock,
     config::{

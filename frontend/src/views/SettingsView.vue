@@ -33,6 +33,7 @@ const groups = computed<SectionGroup[]>(() => {
                 { name: 'settings-channels', label: t('nav.channels'), icon: 'bi-broadcast' },
                 { name: 'settings-users', label: t('settings.users'), icon: 'bi-people' },
                 { name: 'settings-notifications', label: t('settings.notifications'), icon: 'bi-envelope' },
+                { name: 'settings-ai', label: t('ai.title'), icon: 'bi-stars' },
             ].map((item) => ({ ...item, to: { name: item.name } })),
         })
     }

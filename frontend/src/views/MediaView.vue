@@ -15,17 +15,19 @@ import { useConfig } from '@/stores/config'
 import { useMedia } from '@/stores/media'
 import { useIngest } from '@/stores/ingest'
 import { useWebPages } from '@/stores/webPages'
+import { useVideoProjects } from '@/stores/videoProjects'
 
 import GenericModal from '@/components/utils/GenericModal.vue'
 import VideoPlayer from '@/components/utils/VideoPlayer.vue'
 import FileBrowserModal from '@/components/utils/FileBrowserModal.vue'
 import IngestPane from '@/components/media/IngestPane.vue'
 import WebPagesPane from '@/components/media/WebPagesPane.vue'
+import VideoPane from '@/components/media/VideoPane.vue'
 
 import { authFetch } from '@/composables/authFetch'
 import { channelTime } from '@/composables/channelTime'
 import { stringFormatter } from '@/composables/helper'
-import { createFilePreviewUrl } from '@/composables/fileAccess'
+import { createFilePreviewUrl, downloadFile } from '@/composables/fileAccess'
 import { browseChannelPaths } from '@/composables/fileBrowser'
 import { useFileUpload } from '@/composables/useFileUpload'
 
@@ -38,6 +40,7 @@ const configStore = useConfig()
 const indexStore = useIndex()
 const mediaStore = useMedia()
 const webPages = useWebPages()
+const videos = useVideoProjects()
 const ingest = useIngest()
 const { toMin, secToHMS, fileSize, mediaType, filename, parent, dir_file } = stringFormatter()
 const { format } = channelTime(
@@ -140,12 +143,16 @@ const inputFiles = ref([] as File[])
 const fileInputName = ref()
 const lastPath = ref('')
 
-type Section = 'files' | 'web' | 'ingest'
+type Section = 'files' | 'video' | 'web' | 'ingest'
 
-// Files, web pages and live inputs are all media; each has a tab. The address
+// Files, generated videos, web pages and live inputs are all media; each has a tab. The address
 // keeps the tab, so links and the back button restore it.
 const section = computed<Section>({
-    get: () => (route.query.section === 'web' || route.query.section === 'ingest' ? route.query.section : 'files'),
+    get: () => {
+        const value = route.query.section
+
+        return value === 'video' || value === 'web' || value === 'ingest' ? value : 'files'
+    },
     set: (value) => {
         if (value === section.value) return
 
@@ -155,6 +162,7 @@ const section = computed<Section>({
     },
 })
 const webPane = ref<InstanceType<typeof WebPagesPane>>()
+const videoPane = ref<InstanceType<typeof VideoPane>>()
 const ingestPane = ref<InstanceType<typeof IngestPane>>()
 const channelId = computed(() => configStore.channels[configStore.i]?.id ?? 0)
 const canManage = computed(() => authStore.role !== 'user')
@@ -165,16 +173,27 @@ const tabs = computed<{ id: Section; label: string; icon: string; count: number 
         icon: 'bi-collection-play',
         count: mediaStore.folderTree.files?.length ?? 0,
     },
+    { id: 'video', label: t('video.title'), icon: 'bi-camera-reels', count: videos.projects.length },
     { id: 'web', label: t('web.title'), icon: 'bi-globe2', count: webPages.pages.length },
     { id: 'ingest', label: t('ingest.title'), icon: 'bi-broadcast', count: ingest.inputs.length },
 ])
-const sectionLoading = computed(() =>
-    section.value === 'files' ? mediaStore.isLoading : section.value === 'web' ? webPages.isLoading : ingest.isLoading,
-)
+const sectionLoading = computed(() => {
+    switch (section.value) {
+        case 'files':
+            return mediaStore.isLoading
+        case 'video':
+            // The editor shows its own progress and must stay usable.
+            return videos.isLoading && !videoPane.value?.editorOpen
+        case 'web':
+            return webPages.isLoading
+        default:
+            return ingest.isLoading
+    }
+})
 
 // Name, duration and actions always fit; size and date join on wider screens.
 const fileGrid =
-    'grid grid-cols-[minmax(0,1fr)_96px_108px] md:grid-cols-[minmax(0,1fr)_96px_92px_108px] lg:grid-cols-[minmax(0,1fr)_96px_92px_150px_108px]'
+    'grid grid-cols-[minmax(0,1fr)_96px_176px] md:grid-cols-[minmax(0,1fr)_96px_92px_176px] lg:grid-cols-[minmax(0,1fr)_96px_92px_150px_176px]'
 const folderIsEmpty = computed(
     () => (mediaStore.folderTree.folders?.length ?? 0) === 0 && (mediaStore.folderTree.files?.length ?? 0) === 0,
 )
@@ -202,6 +221,14 @@ function fileIcon(name: string) {
             return 'bi-file-earmark-image'
         default:
             return 'bi-file-binary'
+    }
+}
+
+async function loadVideos() {
+    try {
+        await videos.load(channelId.value)
+    } catch (error) {
+        indexStore.msgAlert('error', error instanceof Error ? error.message : String(error), 4)
     }
 }
 
@@ -234,6 +261,7 @@ onMounted(async () => {
     extensions.value = extensionsArr.value.join(', ')
 
     loadWebPages()
+    loadVideos()
 
     if (!mediaStore.folderTree.parent || !mediaStore.currentPath) {
         await mediaStore.getTree('')
@@ -277,6 +305,12 @@ function showMoreFiles(event: Event) {
 watch([i], () => {
     mediaStore.getTree('')
     loadWebPages()
+    loadVideos()
+})
+
+// A finished video is a new file; show it when the file list is opened.
+watch(section, (current, previous) => {
+    if (previous === 'video' && current === 'files') mediaStore.getTree(mediaStore.folderTree.source)
 })
 
 function handleDragStart(event: any, itemData: any) {
@@ -338,6 +372,17 @@ async function handleDrop(event: any, targetFolder: any, isParent: boolean | nul
             .catch((e) => {
                 indexStore.msgAlert('error', `${t('media.moveError')}: ${e}`, 3)
             })
+    }
+}
+
+/** Saves a file of the open folder to the computer of the user. */
+async function download(name: string) {
+    const path = `/${mediaStore.folderTree.parent}/${mediaStore.folderTree.source}/${name}`.replace(/\/[/]+/g, '/')
+
+    try {
+        await downloadFile(configStore.channels[configStore.i]?.id, path)
+    } catch (error) {
+        indexStore.msgAlert('error', error instanceof Error ? error.message : String(error), 5)
     }
 }
 
@@ -566,6 +611,14 @@ async function uploadFiles(upl: boolean) {
                         </button>
                     </template>
                     <button
+                        v-else-if="section === 'video' && !videoPane?.editorOpen"
+                        class="btn btn-sm btn-primary"
+                        @click="videoPane?.create()"
+                    >
+                        <i class="bi-magic" aria-hidden="true" />
+                        {{ t('video.new') }}
+                    </button>
+                    <button
                         v-else-if="section === 'web' && canManage"
                         class="btn btn-sm btn-primary"
                         @click="webPane?.create()"
@@ -748,6 +801,14 @@ async function uploadFiles(upl: boolean) {
                                             </button>
                                             <button
                                                 class="btn btn-ghost btn-xs"
+                                                :title="t('media.download')"
+                                                :aria-label="`${t('media.download')}: ${element.name}`"
+                                                @click="download(element.name)"
+                                            >
+                                                <i class="bi-download" aria-hidden="true" />
+                                            </button>
+                                            <button
+                                                class="btn btn-ghost btn-xs"
                                                 :title="t('media.rename')"
                                                 :aria-label="`${t('media.rename')}: ${element.name}`"
                                                 @click="setRenameValues(itemPath(element.name), false)"
@@ -794,6 +855,10 @@ async function uploadFiles(upl: boolean) {
                             </div>
                         </Pane>
                     </Splitpanes>
+                </div>
+
+                <div v-else-if="section === 'video'" class="h-full overflow-y-auto">
+                    <VideoPane ref="videoPane" :channel="channelId" />
                 </div>
 
                 <div v-else-if="section === 'web'" class="h-full overflow-y-auto">
