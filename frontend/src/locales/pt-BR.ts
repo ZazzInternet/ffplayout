@@ -1078,6 +1078,17 @@ export default {
         openPlayer: 'Abrir o player',
     },
     video: {
+        briefingHelpText:
+            'Escreva a mensagem como ela deve aparecer. Preços, datas e telefones são usados exatamente como estão neste texto.',
+        noScriptServiceText:
+            'Ainda não há um serviço de IA para escrever o roteiro. Cada frase do seu texto vira uma cena do vídeo, e a locução fala o texto como você escreveu.',
+        sourceTextPlain:
+            'Não precisa enviar artes: escreva a mensagem abaixo, e cada parte dela aparece sobre um fundo colorido. Um administrador pode configurar um serviço de IA que cria os fundos.',
+        sourceTextDrawn:
+            'Não precisa enviar artes: escreva a mensagem abaixo, e um serviço de IA cria um fundo para cada parte dela.',
+        sourceText: 'Só com texto',
+        sourcePictures: 'Minhas artes',
+        source: 'Imagens',
         title: 'Gerador de vídeo',
         new: 'Criar vídeo',
         empty: 'Transforme suas artes em um vídeo curto: envie as artes, descreva a oferta e o vídeo fica pronto para entrar na programação como qualquer outra mídia.',
@@ -1146,6 +1157,7 @@ export default {
         needAudioFile: 'Escolha o arquivo de áudio da sua gravação.',
         needMusic: 'Escolha ou envie a música.',
         stage: {
+            scriptText: 'Escrevendo o roteiro e criando as imagens',
             pictures: 'Enviando as artes',
             script: 'Escrevendo o roteiro',
             voice: 'Gravando a locução',
@@ -1205,6 +1217,9 @@ export default {
         done: 'Concluir',
     },
     ai: {
+        imageHelp:
+            'Cria os fundos dos vídeos feitos só com texto. Cada imagem é cobrada pelo provedor. Sem este serviço, esses vídeos usam fundos coloridos. A Anthropic não cria imagens.',
+        image: 'Imagens',
         title: 'Serviços de IA',
         help: 'O gerador de vídeo usa serviços de IA para escrever o roteiro de um vídeo e para gravar a locução. Cada função pode usar um provedor diferente.',
         keys: 'Chaves de API',

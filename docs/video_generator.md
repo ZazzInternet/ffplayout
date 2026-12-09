@@ -12,9 +12,10 @@ Open **Media** in the web frontend and choose the tab **Video generator**.
 **Create video** asks for what the video shows:
 
 - **Name**: also the name of the file.
-- **Pictures**: JPG, PNG or WebP, dropped from the computer. Their order is
-  the order of the video. A picture whose shape differs from the video, for
-  example an upright one, is shown complete on a blurred copy of itself.
+- **Pictures**: either **My own pictures** (JPG, PNG or WebP, dropped from
+  the computer) or **Text only**. Own pictures are shown in their order; one
+  whose shape differs from the video, for example an upright one, is shown
+  complete on a blurred copy of itself. See below for videos from text alone.
 - **What is the video about?**: the offer in plain words. Prices, dates and
   phone numbers are taken exactly from this text and from the pictures.
 - **Length**: 15, 30 or 60 seconds, or any length from 5 seconds to 10 minutes.
@@ -26,6 +27,23 @@ With an AI service for the script, the service looks at the pictures and the
 description and writes the scenes: which picture is shown for how long, the
 short text on it and the narration. Without one, every picture is shown for
 the same time and the texts are written by hand in the next step.
+
+### Videos from text alone
+
+With **Text only** no picture is needed. The description is the message: the
+script splits it into three to six scenes, each a short text in the middle of
+the picture, and the narration speaks it.
+
+- With an AI service for **pictures**, a background is drawn for every scene
+  from a description the script writes. The backgrounds carry no text; the
+  texts of the video are always set by ffplayout, so prices and dates appear
+  exactly as written.
+- Without one, every scene gets a coloured background.
+- Without an AI service for the script, every sentence of the description
+  becomes one scene, and the narration speaks the description as written.
+
+Creating such a video again makes new backgrounds. Asking for a change in the
+second step keeps them.
 
 The second step shows the finished video. Texts and times can be corrected
 there, and **More options per scene** offers the position, size and colour of
@@ -70,6 +88,7 @@ function has its own provider and model:
 | --------- | ------------------------------------------------------- | ----------------------------- |
 | Script    | Looks at the pictures and writes scenes, texts, narration | Anthropic, OpenAI, OpenRouter |
 | Narration | Speaks the narration text                               | OpenAI, OpenRouter            |
+| Pictures  | Draws the backgrounds of videos made from text alone    | OpenAI, OpenRouter            |
 
 The model of the script must accept images. **List models** asks the provider
 for its models with the stored key.
@@ -80,7 +99,9 @@ key is stored. The keys are not part of `--dump-config`/`--import-config`.
 
 When someone asks for a script, small copies of the pictures, the description
 and the name of the video are sent to the provider of the script. When someone
-asks for a narration, its text is sent to the provider of the narration.
+asks for a narration, its text is sent to the provider of the narration. For
+a video from text alone, the descriptions of its backgrounds are sent to the
+provider of the pictures.
 Nothing is sent before that. Each request is charged by the provider.
 
 The video itself is put together on the server by FFmpeg. No AI service

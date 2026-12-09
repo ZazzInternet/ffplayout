@@ -49,6 +49,45 @@ Answer with one JSON object and nothing else:
   \"narration\": \"\"
 }";
 
+const TEXT_ONLY_PROMPT: &str = "\
+You plan short videos that a TV channel shows between its programmes. The author supplies no \
+pictures: each scene is a short text on screen over a background picture that is drawn \
+afterwards from your description, with an optional narration.
+
+You receive a description written by the author and the length of the video.
+
+Rules:
+- Write the screen texts and the narration in the language of the description.
+- Use only facts from the description. Never invent or change prices, dates, deadlines, phone \
+numbers, addresses, product names or conditions. Copy them exactly as written.
+- Plan 3 to 6 scenes. Every scene lasts at least 3 seconds, and all scenes together last \
+exactly the length of the video.
+- Screen text carries the message: at most 70 characters per scene, no line breaks, one idea \
+per scene. Put the most important fact, such as the price, in a scene of its own.
+- \"background\" describes the picture behind the text, in English, in one sentence: a \
+calm, uncluttered photograph or illustration that fits the message and leaves room for text. \
+It must contain no text, letters, numbers, logos or brand names.
+- The narration is one continuous text for the whole video, natural to speak aloud, without \
+stage directions, emoji or symbols a voice cannot read. Respect the word limit you are given.
+
+Answer with one JSON object and nothing else:
+{
+  \"scenes\": [
+    {
+      \"seconds\": 5,
+      \"text\": \"\",
+      \"background\": \"\",
+      \"motion\": \"zoom_in\" | \"zoom_out\" | \"pan_left\" | \"pan_right\",
+      \"transition\": \"cut\" | \"fade\" | \"slide\" | \"wipe\" | \"zoom\"
+    }
+  ],
+  \"narration\": \"\"
+}";
+
+/// Most scenes of a video made from text alone; each one needs a picture.
+const MAX_TEXT_ONLY_SCENES: usize = 6;
+const MAX_BACKGROUND_CHARS: usize = 400;
+
 /// What the script of a video is written from.
 #[derive(Clone, Debug)]
 pub struct ScriptRequest {
@@ -57,6 +96,7 @@ pub struct ScriptRequest {
     /// Length of the video in seconds.
     pub seconds: f64,
     /// Paths of the pictures below the storage, in the order of `pictures`.
+    /// Without pictures the script is written from the description alone.
     pub images: Vec<String>,
     /// The pictures as the model sees them.
     pub pictures: Vec<ChatImage>,
@@ -78,6 +118,9 @@ pub struct ScriptRevision {
 pub struct VideoScript {
     pub scenes: Vec<VideoScene>,
     pub narration: String,
+    /// For a video without pictures: what to draw behind each scene, in the
+    /// order of the scenes. An empty description asks for a plain backdrop.
+    pub backgrounds: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -90,7 +133,10 @@ struct ScriptAnswer {
 
 #[derive(Debug, Deserialize)]
 struct SceneAnswer {
+    #[serde(default)]
     image: usize,
+    #[serde(default)]
+    background: String,
     #[serde(default)]
     seconds: f64,
     #[serde(default)]
@@ -110,24 +156,28 @@ pub async fn write_script(
     endpoints: &AiEndpoints,
     request: &ScriptRequest,
 ) -> Result<VideoScript, AiError> {
-    if request.images.is_empty() || request.images.len() != request.pictures.len() {
+    if request.images.len() != request.pictures.len() {
         return Err(AiError::NotConfigured(
-            "a video needs at least one picture".to_string(),
+            "every picture of the video must be readable".to_string(),
         ));
     }
 
+    if request.images.is_empty() && request.briefing.trim().is_empty() {
+        return Err(AiError::NotConfigured(
+            "a video without pictures needs a description".to_string(),
+        ));
+    }
+
+    let system = if request.images.is_empty() {
+        TEXT_ONLY_PROMPT
+    } else {
+        SYSTEM_PROMPT
+    };
     let question = question(request);
     let mut last_error = None;
 
     for _ in 0..2 {
-        let answer = complete(
-            service,
-            endpoints,
-            SYSTEM_PROMPT,
-            &question,
-            &request.pictures,
-        )
-        .await?;
+        let answer = complete(service, endpoints, system, &question, &request.pictures).await?;
 
         match parse_script(&answer, request) {
             Ok(script) => return Ok(script),
@@ -200,14 +250,32 @@ fn parse_script(answer: &str, request: &ScriptRequest) -> Result<VideoScript, St
 
     let parsed: ScriptAnswer =
         serde_json::from_str(&answer[start..=end]).map_err(|error| error.to_string())?;
-    let mut scenes: Vec<VideoScene> = parsed
-        .scenes
-        .iter()
-        .filter_map(|scene| scene_from_answer(scene, &request.images))
-        .collect();
+    let text_only = request.images.is_empty();
+    let mut scenes = Vec::new();
+    let mut backgrounds = Vec::new();
+
+    for answer in &parsed.scenes {
+        if text_only {
+            if answer.text.trim().is_empty() || scenes.len() == MAX_TEXT_ONLY_SCENES {
+                continue;
+            }
+
+            scenes.push(text_scene(answer));
+            backgrounds.push(
+                answer
+                    .background
+                    .trim()
+                    .chars()
+                    .take(MAX_BACKGROUND_CHARS)
+                    .collect(),
+            );
+        } else if let Some(scene) = scene_from_answer(answer, &request.images) {
+            scenes.push(scene);
+        }
+    }
 
     if scenes.is_empty() {
-        return Err("the script has no scene with one of the pictures".to_string());
+        return Err("the script has no usable scene".to_string());
     }
 
     fit_to_length(&mut scenes, request.seconds);
@@ -218,7 +286,91 @@ fn parse_script(answer: &str, request: &ScriptRequest) -> Result<VideoScript, St
         String::new()
     };
 
-    Ok(VideoScript { scenes, narration })
+    Ok(VideoScript {
+        scenes,
+        narration,
+        backgrounds,
+    })
+}
+
+/// A scene of a video without pictures: its text is the message, so it is
+/// large and in the middle. The picture is drawn afterwards.
+fn text_scene(answer: &SceneAnswer) -> VideoScene {
+    let placeholder = [String::new()];
+    let mut scene = scene_from_answer(
+        &SceneAnswer {
+            image: 1,
+            background: String::new(),
+            seconds: answer.seconds,
+            text: answer.text.clone(),
+            text_position: None,
+            motion: answer.motion.clone(),
+            transition: answer.transition.clone(),
+        },
+        &placeholder,
+    )
+    .unwrap_or_default();
+
+    scene.text_position = SceneTextPosition::Center;
+    scene.text_size = SceneTextSize::Large;
+
+    scene
+}
+
+/// A script without an AI service, for a video without pictures: every
+/// sentence of the description becomes a scene, and the description itself
+/// is the narration.
+pub fn plain_script(briefing: &str, seconds: f64, narration: bool) -> Result<VideoScript, AiError> {
+    let sentences: Vec<&str> = briefing
+        .split_inclusive(['.', '!', '?', '\n'])
+        .map(str::trim)
+        .filter(|sentence| sentence.chars().any(char::is_alphanumeric))
+        .collect();
+
+    if sentences.is_empty() {
+        return Err(AiError::NotConfigured(
+            "a video without pictures needs a description".to_string(),
+        ));
+    }
+
+    // More sentences than scenes: the last scene takes the rest.
+    let count = sentences.len().min(MAX_TEXT_ONLY_SCENES);
+    let mut scenes = Vec::with_capacity(count);
+
+    for index in 0..count {
+        let text = if index + 1 == count {
+            sentences[index..].join(" ")
+        } else {
+            sentences[index].to_string()
+        };
+        let text: String = text.trim_end_matches('.').chars().take(200).collect();
+
+        scenes.push(VideoScene {
+            // Longer texts stay on screen longer.
+            seconds: 2.0 + text.chars().count() as f64 / 15.0,
+            text,
+            text_position: SceneTextPosition::Center,
+            text_size: SceneTextSize::Large,
+            motion: if index % 2 == 0 {
+                SceneMotion::ZoomIn
+            } else {
+                SceneMotion::ZoomOut
+            },
+            ..VideoScene::default()
+        });
+    }
+
+    fit_to_length(&mut scenes, seconds);
+
+    Ok(VideoScript {
+        backgrounds: vec![String::new(); scenes.len()],
+        scenes,
+        narration: if narration {
+            briefing.split_whitespace().collect::<Vec<_>>().join(" ")
+        } else {
+            String::new()
+        },
+    })
 }
 
 fn scene_from_answer(scene: &SceneAnswer, images: &[String]) -> Option<VideoScene> {
@@ -421,13 +573,52 @@ mod tests {
         assert_eq!(server.requests().len(), 2);
     }
 
-    #[tokio::test]
-    async fn a_script_needs_pictures() {
-        let server = TestServer::start(vec![anthropic_reply(GOOD_ANSWER)]).await;
+    const TEXT_ONLY_ANSWER: &str = r#"{"scenes": [
+      {"seconds": 2, "text": "Promoção de Natal", "background": "a snowy street at night", "motion": "pan_left"},
+      {"seconds": 2, "text": "", "background": "nothing to say"},
+      {"seconds": 6, "text": "500 Mega por R$ 79,90", "background": ""}
+    ], "narration": "Aproveite."}"#;
+
+    fn text_only_request() -> ScriptRequest {
         let mut request = request();
 
         request.images.clear();
         request.pictures.clear();
+
+        request
+    }
+
+    #[tokio::test]
+    async fn without_pictures_the_script_describes_what_to_draw() {
+        let server = TestServer::start(vec![anthropic_reply(TEXT_ONLY_ANSWER)]).await;
+
+        let script = write_script(&service(), &server.endpoints, &text_only_request())
+            .await
+            .unwrap();
+        let body: Value = serde_json::from_str(&server.requests()[0].body).unwrap();
+
+        // The scene without text is dropped.
+        assert_eq!(script.scenes.len(), 2);
+        assert_eq!(
+            script.backgrounds,
+            vec!["a snowy street at night".to_string(), String::new()]
+        );
+        assert_eq!(script.scenes[0].image, "");
+        assert_eq!(script.scenes[0].text_position, SceneTextPosition::Center);
+        assert_eq!(script.scenes[0].text_size, SceneTextSize::Large);
+        assert_eq!(script.scenes[0].motion, SceneMotion::PanLeft);
+        assert_eq!(script.scenes[0].seconds, 7.5);
+        assert_eq!(script.scenes[1].seconds, 22.5);
+        assert!(body["system"].as_str().unwrap().contains("no pictures"));
+        assert_eq!(body["messages"][0]["content"].as_array().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn without_pictures_a_description_is_needed() {
+        let server = TestServer::start(vec![anthropic_reply(TEXT_ONLY_ANSWER)]).await;
+        let mut request = text_only_request();
+
+        request.briefing = "  ".to_string();
 
         assert!(
             write_script(&service(), &server.endpoints, &request)
@@ -435,5 +626,36 @@ mod tests {
                 .is_err()
         );
         assert!(server.requests().is_empty());
+    }
+
+    #[test]
+    fn plain_script_makes_a_scene_of_every_sentence() {
+        let script = plain_script(
+            "Promoção de Natal! 500 Mega por R$ 79,90.\nInstalação grátis.",
+            30.0,
+            true,
+        )
+        .unwrap();
+        let total: f64 = script.scenes.iter().map(|scene| scene.seconds).sum();
+
+        assert_eq!(script.scenes.len(), 3);
+        assert_eq!(script.scenes[0].text, "Promoção de Natal!");
+        // The decimal comma of a price does not end a sentence.
+        assert_eq!(script.scenes[1].text, "500 Mega por R$ 79,90");
+        assert_eq!(script.scenes[2].text, "Instalação grátis");
+        assert!((total - 30.0).abs() < 0.01);
+        assert_eq!(script.backgrounds, vec![String::new(); 3]);
+        assert_eq!(
+            script.narration,
+            "Promoção de Natal! 500 Mega por R$ 79,90. Instalação grátis."
+        );
+        assert!(
+            plain_script("a. b. c. d. e. f. g. h.", 30.0, false)
+                .unwrap()
+                .scenes
+                .len()
+                == 6
+        );
+        assert!(plain_script(" ... ", 30.0, false).is_err());
     }
 }

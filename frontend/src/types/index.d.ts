@@ -304,6 +304,8 @@ declare global {
         script_model: string
         voice_provider: AiProvider
         voice_model: string
+        image_provider: AiProvider
+        image_model: string
     }
 
     interface AiModel {
@@ -364,6 +366,8 @@ declare global {
     interface VideoOptions {
         script: boolean
         voice: boolean
+        /** An AI service draws the pictures of videos made from text alone. */
+        image: boolean
         voices: string[]
         music: string[]
     }

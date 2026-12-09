@@ -11,12 +11,15 @@ import { useAuth } from '@/stores/auth'
 import { useIndex } from '@/stores/index'
 
 type Provider = Exclude<AiProvider, ''>
-type AiFunction = 'script' | 'voice'
+type AiFunction = 'script' | 'voice' | 'image'
 
-const PROVIDERS: { id: Provider; name: string; speaks: boolean }[] = [
-    { id: 'anthropic', name: 'Anthropic (Claude)', speaks: false },
-    { id: 'openai', name: 'OpenAI', speaks: true },
-    { id: 'openrouter', name: 'OpenRouter', speaks: true },
+const FUNCTIONS: AiFunction[] = ['script', 'voice', 'image']
+
+/** Anthropic writes scripts only; it offers neither voices nor pictures. */
+const PROVIDERS: { id: Provider; name: string; scriptOnly: boolean }[] = [
+    { id: 'anthropic', name: 'Anthropic (Claude)', scriptOnly: true },
+    { id: 'openai', name: 'OpenAI', scriptOnly: false },
+    { id: 'openrouter', name: 'OpenRouter', scriptOnly: false },
 ]
 
 const { t } = useI18n()
@@ -27,13 +30,16 @@ const settings = ref({} as AiSettings)
 const savedSettings = ref({} as AiSettings)
 const keys = reactive<Record<Provider, string>>({ anthropic: '', openai: '', openrouter: '' })
 const clear = reactive<Record<Provider, boolean>>({ anthropic: false, openai: false, openrouter: false })
-const models = reactive<Record<AiFunction, AiModel[]>>({ script: [], voice: [] })
-const loadingModels = reactive<Record<AiFunction, boolean>>({ script: false, voice: false })
+const models = reactive<Record<AiFunction, AiModel[]>>({ script: [], voice: [], image: [] })
+const loadingModels = reactive<Record<AiFunction, boolean>>({ script: false, voice: false, image: false })
 const loading = ref(true)
 const saving = ref(false)
 
-const scriptReady = computed(() => isReady(savedSettings.value.script_provider, savedSettings.value.script_model))
-const voiceReady = computed(() => isReady(savedSettings.value.voice_provider, savedSettings.value.voice_model))
+const ready = computed<Record<AiFunction, boolean>>(() => ({
+    script: isReady(savedSettings.value.script_provider, savedSettings.value.script_model),
+    voice: isReady(savedSettings.value.voice_provider, savedSettings.value.voice_model),
+    image: isReady(savedSettings.value.image_provider, savedSettings.value.image_model),
+}))
 
 useUnsavedGuard(isChanged, () => t('config.leaveUnsaved'))
 
@@ -93,6 +99,8 @@ async function save() {
                 script_model: settings.value.script_model,
                 voice_provider: settings.value.voice_provider,
                 voice_model: settings.value.voice_model,
+                image_provider: settings.value.image_provider,
+                image_model: settings.value.image_model,
             }),
         })
         savedSettings.value = cloneDeep(settings.value)
@@ -158,20 +166,11 @@ function providerChanged(target: AiFunction) {
                 </div>
             </fieldset>
 
-            <template v-for="target in ['script', 'voice'] as AiFunction[]" :key="target">
+            <template v-for="target in FUNCTIONS" :key="target">
                 <h2 class="section-title mt-6 flex items-center gap-2">
                     {{ t(`ai.${target}`) }}
-                    <span
-                        class="badge badge-sm"
-                        :class="(target === 'script' ? scriptReady : voiceReady) ? 'badge-success' : 'badge-ghost'"
-                    >
-                        {{
-                            t(
-                                (target === 'script' ? scriptReady : voiceReady)
-                                    ? 'config.serviceActive'
-                                    : 'config.serviceOff',
-                            )
-                        }}
+                    <span class="badge badge-sm" :class="ready[target] ? 'badge-success' : 'badge-ghost'">
+                        {{ t(ready[target] ? 'config.serviceActive' : 'config.serviceOff') }}
                     </span>
                 </h2>
                 <p class="text-sm text-base-content/70">{{ t(`ai.${target}Help`) }}</p>
@@ -184,7 +183,7 @@ function providerChanged(target: AiFunction) {
                     >
                         <option value="">{{ t('ai.noProvider') }}</option>
                         <option
-                            v-for="provider in PROVIDERS.filter((item) => target === 'script' || item.speaks)"
+                            v-for="provider in PROVIDERS.filter((item) => target === 'script' || !item.scriptOnly)"
                             :key="provider.id"
                             :value="provider.id"
                         >

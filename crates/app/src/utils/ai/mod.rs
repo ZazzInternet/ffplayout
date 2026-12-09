@@ -9,6 +9,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 mod chat;
+mod image;
 mod script;
 mod voice;
 
@@ -18,7 +19,8 @@ use crate::{
 };
 
 pub use chat::ChatImage;
-pub use script::{ScriptRequest, ScriptRevision, VideoScript, write_script};
+pub use image::{ImageShape, draw_image};
+pub use script::{ScriptRequest, ScriptRevision, VideoScript, plain_script, write_script};
 pub use voice::{OPENAI_VOICES, list_voices, speak};
 
 /// Writing a script with pictures or speaking a long narration takes a while.
@@ -103,6 +105,7 @@ pub struct AiModel {
 pub enum AiFunction {
     Script,
     Voice,
+    Image,
 }
 
 fn authorized(request: RequestBuilder, provider: AiProvider, key: &str) -> RequestBuilder {
@@ -179,12 +182,19 @@ pub async fn list_models(
         )));
     }
 
-    if function == AiFunction::Voice && !provider.speaks() {
+    let offered = match function {
+        AiFunction::Script => true,
+        AiFunction::Voice => provider.speaks(),
+        AiFunction::Image => provider.draws(),
+    };
+
+    if !offered {
         return Ok(Vec::new());
     }
 
     let path = match (provider, function) {
         (AiProvider::Openrouter, AiFunction::Voice) => "audio/speech/models",
+        (AiProvider::Openrouter, AiFunction::Image) => "images/models",
         // Anthropic hands out its list in pages; one large page holds it all.
         (AiProvider::Anthropic, _) => "models?limit=1000",
         _ => "models",
@@ -201,12 +211,20 @@ pub async fn list_models(
         .map(|models| models.iter().filter_map(model_entry).collect())
         .unwrap_or_default();
 
-    // OpenAI lists all of its models in one place; its speech models are
-    // recognized by name.
+    // OpenAI lists all of its models in one place; its speech and picture
+    // models are recognized by name.
     if provider == AiProvider::Openai {
-        let is_speech = |model: &AiModel| model.id.contains("tts");
+        let kind = |model: &AiModel| {
+            if model.id.contains("tts") {
+                AiFunction::Voice
+            } else if model.id.contains("image") || model.id.contains("dall-e") {
+                AiFunction::Image
+            } else {
+                AiFunction::Script
+            }
+        };
 
-        models.retain(|model| is_speech(model) == (function == AiFunction::Voice));
+        models.retain(|model| kind(model) == function);
     }
 
     models.sort_by(|a, b| a.id.cmp(&b.id));
@@ -389,7 +407,7 @@ mod tests {
     #[tokio::test]
     async fn openai_speech_models_are_told_apart_by_name() {
         let server = TestServer::start(vec![Reply::json(json!({
-            "data": [{"id": "gpt-x"}, {"id": "gpt-x-tts"}]
+            "data": [{"id": "gpt-x"}, {"id": "gpt-x-tts"}, {"id": "gpt-image-x"}]
         }))])
         .await;
 
@@ -412,6 +430,7 @@ mod tests {
 
         assert_eq!(speech.len(), 1);
         assert_eq!(speech[0].id, "gpt-x-tts");
+        assert_eq!(writing.len(), 1);
         assert_eq!(writing[0].id, "gpt-x");
         assert_eq!(
             server.requests()[0].headers["authorization"],

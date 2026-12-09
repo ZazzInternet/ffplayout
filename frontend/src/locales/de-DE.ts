@@ -1081,6 +1081,17 @@ export default {
         openPlayer: 'Player öffnen',
     },
     video: {
+        briefingHelpText:
+            'Die Botschaft so schreiben, wie sie erscheinen soll. Preise, Termine und Telefonnummern werden genau aus diesem Text übernommen.',
+        noScriptServiceText:
+            'Noch schreibt kein KI-Dienst Drehbücher. Jeder Satz des Textes wird eine Szene des Videos, und der Sprecher spricht den Text so, wie er geschrieben wurde.',
+        sourceTextPlain:
+            'Es werden keine Bilder gebraucht: die Botschaft unten schreiben, und jeder Teil erscheint auf einem farbigen Hintergrund. Ein Administrator kann einen KI-Dienst einrichten, der die Hintergründe zeichnet.',
+        sourceTextDrawn:
+            'Es werden keine Bilder gebraucht: die Botschaft unten schreiben, und ein KI-Dienst zeichnet zu jedem Teil einen Hintergrund.',
+        sourceText: 'Nur Text',
+        sourcePictures: 'Eigene Bilder',
+        source: 'Bilder',
         title: 'Videogenerator',
         new: 'Video erstellen',
         empty: 'Aus Bildern wird ein kurzes Video: Bilder hinzufügen, das Angebot beschreiben, und das Video lässt sich wie jede andere Mediendatei einplanen.',
@@ -1149,6 +1160,7 @@ export default {
         needAudioFile: 'Die Audiodatei der Aufnahme wählen.',
         needMusic: 'Musik wählen oder senden.',
         stage: {
+            scriptText: 'Drehbuch wird geschrieben, Bilder werden erstellt',
             pictures: 'Bilder werden gesendet',
             script: 'Drehbuch wird geschrieben',
             voice: 'Sprechertext wird aufgenommen',
@@ -1208,6 +1220,9 @@ export default {
         done: 'Fertig',
     },
     ai: {
+        imageHelp:
+            'Zeichnet die Hintergründe von Videos, die nur aus Text entstehen. Jedes Bild wird vom Anbieter berechnet. Ohne diesen Dienst erhalten solche Videos farbige Hintergründe. Anthropic zeichnet keine Bilder.',
+        image: 'Bilder',
         title: 'KI-Dienste',
         help: 'Der Videogenerator verwendet KI-Dienste, um das Drehbuch eines Videos zu schreiben und seinen Sprechertext zu sprechen. Jede Funktion kann einen anderen Anbieter nutzen.',
         keys: 'API-Schlüssel',

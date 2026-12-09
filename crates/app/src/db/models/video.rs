@@ -49,6 +49,11 @@ impl AiProvider {
     pub fn speaks(self) -> bool {
         matches!(self, Self::Openai | Self::Openrouter)
     }
+
+    /// Whether the provider draws pictures.
+    pub fn draws(self) -> bool {
+        matches!(self, Self::Openai | Self::Openrouter)
+    }
 }
 
 /// Keys and models of the AI services, as stored. The keys are secrets.
@@ -61,6 +66,8 @@ pub struct AiSettings {
     pub script_model: String,
     pub voice_provider: String,
     pub voice_model: String,
+    pub image_provider: String,
+    pub image_model: String,
 }
 
 /// A provider with the model and key to use for one function.
@@ -89,6 +96,12 @@ impl AiSettings {
     pub fn voice_service(&self) -> Option<AiService> {
         self.service(&self.voice_provider, &self.voice_model)
             .filter(|service| service.provider.speaks())
+    }
+
+    /// The service that draws pictures, when it is fully configured.
+    pub fn image_service(&self) -> Option<AiService> {
+        self.service(&self.image_provider, &self.image_model)
+            .filter(|service| service.provider.draws())
     }
 
     fn service(&self, provider: &str, model: &str) -> Option<AiService> {

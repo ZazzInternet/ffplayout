@@ -230,13 +230,14 @@ async fn ai_settings_are_for_admins_and_never_return_keys() {
 
     assert_eq!(
         before,
-        json!({"script": false, "voice": false, "voices": [], "music": []})
+        json!({"script": false, "voice": false, "image": false, "voices": [], "music": []})
     );
 
     for invalid in [
         json!({"script_provider": "skynet"}),
         // Anthropic offers no speech.
         json!({"voice_provider": "anthropic", "voice_model": "x"}),
+        json!({"image_provider": "anthropic", "image_model": "x"}),
         json!({"script_provider": "anthropic", "secret": "x"}),
     ] {
         let response = send(
@@ -498,4 +499,99 @@ async fn uploaded_picture_is_rendered_into_a_media_file_of_the_channel() {
     assert_eq!(deleted.status(), StatusCode::OK);
     assert!(video.is_file());
     assert!(!fixture.root.join("storage").join(&image).exists());
+}
+
+#[tokio::test]
+#[serial]
+async fn video_from_text_alone_needs_no_pictures_and_no_ai_service() {
+    let fixture = security_fixture().await;
+    let user = access_token(&fixture.state, 1).await;
+    let created = json_body(
+        send(
+            &fixture,
+            video_request(
+                "POST",
+                "/api/video/1",
+                &user,
+                Some(json!({
+                    "name": "Só texto",
+                    "seconds": 6,
+                    "briefing": "Promoção de Natal! 500 Mega por R$ 79,90. Instalação grátis.",
+                })),
+            ),
+        )
+        .await,
+    )
+    .await;
+    let id = created["id"].as_i64().unwrap();
+
+    let scripted = send(
+        &fixture,
+        video_request(
+            "POST",
+            &format!("/api/video/1/{id}/script"),
+            &user,
+            Some(json!({"narration": true})),
+        ),
+    )
+    .await;
+
+    assert_eq!(scripted.status(), StatusCode::OK);
+
+    let project = json_body(scripted).await;
+    let scenes = project["scenes"].as_array().unwrap();
+    let images = project["images"].as_array().unwrap();
+
+    assert_eq!(scenes.len(), 3);
+    assert_eq!(images.len(), 3);
+    assert_eq!(scenes[1]["text"], "500 Mega por R$ 79,90");
+    assert_eq!(scenes[1]["text_position"], "center");
+    assert_eq!(scenes[1]["image"], images[1]);
+    // What was written is what a voice would speak.
+    assert_eq!(
+        project["audio"]["narration"],
+        "Promoção de Natal! 500 Mega por R$ 79,90. Instalação grátis."
+    );
+
+    for image in images {
+        let path = image.as_str().unwrap();
+
+        assert!(path.contains("/generated-"));
+        assert!(fixture.root.join("storage").join(path).is_file());
+    }
+
+    let started = send(
+        &fixture,
+        video_request("POST", &format!("/api/video/1/{id}/render"), &user, None),
+    )
+    .await;
+
+    assert_eq!(started.status(), StatusCode::OK);
+
+    let mut status = json!({});
+
+    for _ in 0..240 {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+
+        status = json_body(
+            send(
+                &fixture,
+                video_request("GET", &format!("/api/video/1/{id}/status"), &user, None),
+            )
+            .await,
+        )
+        .await;
+
+        if status["state"] != "rendering" {
+            break;
+        }
+    }
+
+    assert_eq!(status["state"], "done", "{status}");
+    assert!(
+        fixture
+            .root
+            .join("storage/video-generator/Só texto.mp4")
+            .is_file()
+    );
 }

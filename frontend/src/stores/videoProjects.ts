@@ -14,7 +14,7 @@ export const useVideoProjects = defineStore('videoProjects', {
     state: () => ({
         channel: 0,
         projects: [] as VideoProject[],
-        options: { script: false, voice: false, voices: [], music: [] } as VideoOptions,
+        options: { script: false, voice: false, image: false, voices: [], music: [] } as VideoOptions,
         isLoading: false,
     }),
 

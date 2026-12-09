@@ -4,6 +4,7 @@ use axum::{
     Json,
     extract::{Multipart, Path, Query, State},
 };
+use futures_util::future::try_join_all;
 use protect_axum::authorities::AuthDetails;
 use serde::{Deserialize, Serialize};
 
@@ -19,14 +20,15 @@ use crate::{
     player::controller::ChannelManager,
     utils::{
         ai::{
-            AiEndpoints, AiFunction, AiModel, ScriptRequest, ScriptRevision, list_models,
-            list_voices, required_service, speak, write_script,
+            AiEndpoints, AiFunction, AiModel, ImageShape, ScriptRequest, ScriptRevision,
+            VideoScript, draw_image, list_models, list_voices, plain_script, required_service,
+            speak, write_script,
         },
         errors::ServiceError,
         video::{
-            AssetKind, RenderFormat, RenderStatus, list_music, media_seconds, pictures_for_model,
-            project_folder, remove_project_files, render_status, start_render, store_asset,
-            stored_file,
+            AssetKind, RenderFormat, RenderStatus, forget_render, list_music, make_backdrop,
+            media_seconds, pictures_for_model, project_folder, remove_project_files, render_status,
+            start_render, store_asset, store_drawn_picture, stored_file,
         },
     },
 };
@@ -55,6 +57,8 @@ pub struct AiSettingsResponse {
     script_model: String,
     voice_provider: String,
     voice_model: String,
+    image_provider: String,
+    image_model: String,
 }
 
 impl From<AiSettings> for AiSettingsResponse {
@@ -67,6 +71,8 @@ impl From<AiSettings> for AiSettingsResponse {
             script_model: settings.script_model,
             voice_provider: settings.voice_provider,
             voice_model: settings.voice_model,
+            image_provider: settings.image_provider,
+            image_model: settings.image_model,
         }
     }
 }
@@ -85,6 +91,8 @@ pub struct UpdateAiSettings {
     script_model: String,
     voice_provider: String,
     voice_model: String,
+    image_provider: String,
+    image_model: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -100,6 +108,8 @@ pub struct VideoOptions {
     script: bool,
     /// An AI service speaks narrations.
     voice: bool,
+    /// An AI service draws the pictures of videos made from text alone.
+    image: bool,
     voices: Vec<String>,
     /// Music of the channel as paths below its storage.
     music: Vec<String>,
@@ -212,7 +222,11 @@ pub async fn update_ai_settings(
 ) -> Result<Json<AiSettingsResponse>, ServiceError> {
     ensure_any_authority(&details, &[&Role::GlobalAdmin])?;
 
-    for provider in [&data.script_provider, &data.voice_provider] {
+    for provider in [
+        &data.script_provider,
+        &data.voice_provider,
+        &data.image_provider,
+    ] {
         if !provider.is_empty() && AiProvider::parse(provider).is_none() {
             return Err(ServiceError::BadRequest(format!(
                 "unknown AI provider: {provider}"
@@ -229,7 +243,17 @@ pub async fn update_ai_settings(
         )));
     }
 
-    if data.script_model.len() > 200 || data.voice_model.len() > 200 {
+    let draws = AiProvider::parse(&data.image_provider).is_none_or(AiProvider::draws);
+
+    if !draws {
+        return Err(ServiceError::BadRequest(format!(
+            "{} draws no pictures",
+            data.image_provider
+        )));
+    }
+
+    if data.script_model.len() > 200 || data.voice_model.len() > 200 || data.image_model.len() > 200
+    {
         return Err(ServiceError::BadRequest(
             "a model name is too long".to_string(),
         ));
@@ -271,6 +295,8 @@ pub async fn update_ai_settings(
     settings.script_model = data.script_model.trim().to_string();
     settings.voice_provider = data.voice_provider;
     settings.voice_model = data.voice_model.trim().to_string();
+    settings.image_provider = data.image_provider;
+    settings.image_model = data.image_model.trim().to_string();
 
     handles::update_ai_settings(&state.pool, settings.clone()).await?;
 
@@ -298,6 +324,7 @@ pub async fn get_ai_models(
     let function = match query.function.as_str() {
         "script" => AiFunction::Script,
         "voice" => AiFunction::Voice,
+        "image" => AiFunction::Image,
         _ => return Err(ServiceError::BadRequest("unknown function".to_string())),
     };
     let settings = handles::select_ai_settings(&state.pool).await?;
@@ -344,6 +371,7 @@ pub async fn get_video_options(
     Ok(Json(VideoOptions {
         script: settings.script_service().is_some(),
         voice: voice_service.is_some(),
+        image: settings.image_service().is_some(),
         voices,
         music: list_music(&root).await?,
     }))
@@ -416,6 +444,8 @@ pub async fn add_video_project(
 
     let project = handles::insert_video_project(&state.pool, data).await?;
 
+    forget_render(channel, project.id);
+
     Ok(Json(view(&state, project).await?))
 }
 
@@ -470,6 +500,7 @@ pub async fn delete_video_project(
         return Err(not_found(channel, id));
     }
 
+    forget_render(channel, id);
     remove_project_files(&root, id).await?;
 
     Ok("Delete Success")
@@ -538,11 +569,71 @@ pub async fn add_video_asset(
     Ok(Json(view(&state, project).await?))
 }
 
+/// Makes the pictures of a script that was written without any: an AI service
+/// draws what the script describes, and a scene without a description, or a
+/// server without such a service, gets a plain backdrop.
+async fn picture_scenes(
+    state: &AppState,
+    project: &mut VideoProject,
+    script: VideoScript,
+    settings: &AiSettings,
+) -> Result<(), ServiceError> {
+    let manager = channel_manager(state, project.channel_id).await?;
+    let (root, format) = {
+        let config = manager.config.read().await;
+
+        (
+            config.channel.storage.clone(),
+            RenderFormat::of_channel(&config),
+        )
+    };
+    let service = settings.image_service();
+    let shape = ImageShape::of(format.width, format.height);
+    let endpoints = AiEndpoints::default();
+    let project_id = project.id;
+    // The pictures are drawn at the same time: one after the other, a video
+    // of six scenes would keep its author waiting for minutes.
+    let pictures = script.backgrounds.iter().enumerate().map(|(index, wanted)| {
+        let (root, service, endpoints) = (&root, &service, &endpoints);
+
+        async move {
+            match service {
+                Some(service) if !wanted.is_empty() => {
+                    let prompt = format!(
+                        "{wanted}. Background for a title card: no text, no letters, no numbers, \
+                         no logos, calm composition with free space in the middle."
+                    );
+                    let drawn = draw_image(service, endpoints, &prompt, shape).await?;
+
+                    store_drawn_picture(root, project_id, &drawn, format).await
+                }
+                _ => make_backdrop(root, project_id, index, format).await,
+            }
+        }
+    });
+    let paths = try_join_all(pictures).await?;
+
+    project.scenes.0 = script.scenes;
+
+    for (scene, path) in project.scenes.iter_mut().zip(&paths) {
+        scene.image.clone_from(path);
+    }
+
+    project.images.0 = paths;
+
+    Ok(())
+}
+
 /// **Let an AI service write the script of a video project**
 ///
 /// The service sees the pictures and the description of the project and
 /// returns scenes and, when wanted, a narration. With a `wish` it changes the
 /// current script instead of writing a new one.
+///
+/// A project without pictures gets a script from its description alone, and
+/// its pictures are made here: drawn by the AI service for pictures, or plain
+/// backdrops without one. Without an AI service for the script, every
+/// sentence of the description becomes a scene.
 ///
 /// ```BASH
 /// curl -X POST http://127.0.0.1:8787/api/video/1/3/script -H 'Content-Type: application/json' \
@@ -559,13 +650,29 @@ pub async fn write_video_script(
 
     let mut project = project_of(&state, channel, id).await?;
 
-    if project.images.is_empty() {
+    let settings = handles::select_ai_settings(&state.pool).await?;
+    let text_only = project.images.is_empty();
+
+    if text_only && project.briefing.trim().is_empty() {
         return Err(ServiceError::BadRequest(
-            "add at least one picture first".to_string(),
+            "add at least one picture or describe the video first".to_string(),
         ));
     }
 
-    let settings = handles::select_ai_settings(&state.pool).await?;
+    if text_only && settings.script_service().is_none() {
+        let script = plain_script(&project.briefing, project.seconds, options.narration)?;
+
+        project.audio.narration.clone_from(&script.narration);
+        picture_scenes(&state, &mut project, script, &settings).await?;
+        project.validate().map_err(ServiceError::BadRequest)?;
+
+        let project = handles::update_video_project(&state.pool, channel, id, project)
+            .await?
+            .ok_or_else(|| not_found(channel, id))?;
+
+        return Ok(Json(view(&state, project).await?));
+    }
+
     let service = required_service(settings.script_service(), "script")?;
     let root = storage_root(&state, channel).await?;
     let pictures = pictures_for_model(&root, &project.images).await?;
@@ -586,8 +693,14 @@ pub async fn write_video_script(
     };
     let script = write_script(&service, &AiEndpoints::default(), &request).await?;
 
-    project.scenes.0 = script.scenes;
-    project.audio.narration = script.narration;
+    project.audio.narration.clone_from(&script.narration);
+
+    if text_only {
+        picture_scenes(&state, &mut project, script, &settings).await?;
+    } else {
+        project.scenes.0 = script.scenes;
+    }
+
     project.validate().map_err(ServiceError::BadRequest)?;
 
     let project = handles::update_video_project(&state.pool, channel, id, project)

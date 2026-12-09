@@ -244,6 +244,118 @@ pub async fn store_asset(
     Ok(format!("{folder}/{name}"))
 }
 
+/// Colour pairs of the plain backdrops of videos made from text alone.
+const BACKDROP_COLORS: [(&str, &str); 6] = [
+    ("0b3d91", "1a8fe3"),
+    ("7b1e3a", "e63946"),
+    ("14532d", "2a9d8f"),
+    ("3a0ca3", "7209b7"),
+    ("9a3412", "f59e0b"),
+    ("1f2937", "4b5563"),
+];
+/// File name prefix of pictures the generator made itself.
+pub const GENERATED_PREFIX: &str = "generated-";
+
+async fn run_picture_command(command: &mut Command, what: &str) -> Result<(), ServiceError> {
+    let run = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .output();
+    let output = timeout(PICTURE_TIMEOUT, run)
+        .await
+        .map_err(|_| ServiceError::ServiceUnavailable(format!("{what} took too long")))??;
+
+    if !output.status.success() {
+        error!(
+            "{what} failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+
+        return Err(ServiceError::ServiceUnavailable(format!("{what} failed")));
+    }
+
+    Ok(())
+}
+
+async fn generated_picture_path(
+    root: &Path,
+    project_id: i32,
+    extension: &str,
+) -> Result<(PathBuf, String), ServiceError> {
+    let folder = project_folder(project_id);
+    let (directory, _, _) = norm_abs_path(root, &folder)?;
+    let name = format!("{GENERATED_PREFIX}{}.{extension}", Uuid::new_v4().simple());
+
+    fs::create_dir_all(&directory).await?;
+
+    Ok((directory.join(&name), format!("{folder}/{name}")))
+}
+
+/// Makes a plain backdrop for scene `index` of a video without pictures and
+/// returns its path below the storage.
+pub async fn make_backdrop(
+    root: &Path,
+    project_id: i32,
+    index: usize,
+    format: RenderFormat,
+) -> Result<String, ServiceError> {
+    let ffmpeg = ffmpeg_program()?;
+    let (path, relative) = generated_picture_path(root, project_id, "png").await?;
+    let (from, to) = BACKDROP_COLORS[index % BACKDROP_COLORS.len()];
+    let (width, height) = (format.width, format.height);
+    let source = format!(
+        "gradients=s={width}x{height}:c0=0x{from}:c1=0x{to}:x0=0:y0=0:x1={width}:y1={height}:d=1"
+    );
+
+    run_picture_command(
+        Command::new(&ffmpeg)
+            .args(["-hide_banner", "-nostdin", "-loglevel", "error", "-y"])
+            .args(["-f", "lavfi", "-i", &source, "-frames:v", "1"])
+            .arg(&path),
+        "making a backdrop",
+    )
+    .await?;
+
+    Ok(relative)
+}
+
+/// Stores a picture an AI service drew, cut to the shape of the video and
+/// slightly darkened so that text on it stays readable. Returns its path
+/// below the storage.
+pub async fn store_drawn_picture(
+    root: &Path,
+    project_id: i32,
+    content: &[u8],
+    format: RenderFormat,
+) -> Result<String, ServiceError> {
+    let ffmpeg = ffmpeg_program()?;
+    let (path, relative) = generated_picture_path(root, project_id, "jpg").await?;
+    let original = path.with_extension("original");
+    let (width, height) = (format.width, format.height);
+    let filter = format!(
+        "scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},\
+         eq=brightness=-0.08"
+    );
+
+    fs::write(&original, content).await?;
+
+    let result = run_picture_command(
+        Command::new(&ffmpeg)
+            .args(["-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-i"])
+            .arg(&original)
+            .args(["-vf", &filter, "-frames:v", "1", "-q:v", "2"])
+            .arg(&path),
+        "reading the drawn picture",
+    )
+    .await;
+
+    let _ = fs::remove_file(&original).await;
+
+    result.map(|()| relative)
+}
+
 /// Whether a stored file really is what its name says: a picture with a size
 /// or audio with a sample rate. The name alone proves nothing.
 async fn is_readable(path: &Path, kind: AssetKind) -> bool {
@@ -335,6 +447,15 @@ pub fn render_status(channel_id: i32, project_id: i32) -> RenderStatus {
         .get(&(channel_id, project_id))
         .cloned()
         .unwrap_or_default()
+}
+
+/// Drops the render status of a project that is new or was deleted, so it
+/// never shows the status of another project that had its id.
+pub fn forget_render(channel_id: i32, project_id: i32) {
+    RENDERS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .remove(&(channel_id, project_id));
 }
 
 fn set_render_status(channel_id: i32, project_id: i32, status: RenderStatus) {
@@ -804,6 +925,29 @@ mod tests {
         remove_project_files(&root, 1).await.unwrap();
 
         assert!(!root.join("video-generator/projects/1").exists());
+        let format = RenderFormat {
+            width: 320,
+            height: 180,
+            fps: 25,
+            loudness_target_lufs: -23.0,
+            true_peak_ceiling_dbtp: -2.0,
+        };
+        let backdrop = make_backdrop(&root, 1, 7, format).await.unwrap();
+        let drawn = store_drawn_picture(&root, 1, &picture, format)
+            .await
+            .unwrap();
+        let not_drawn = store_drawn_picture(&root, 1, b"not a picture", format).await;
+
+        assert!(backdrop.starts_with("video-generator/projects/1/generated-"));
+        assert!(not_drawn.is_err());
+
+        for generated in [&backdrop, &drawn] {
+            let probe = probe_media(root.join(generated)).await.unwrap();
+
+            assert_eq!(probe.video[0].width, Some(320));
+            assert_eq!(probe.video[0].height, Some(180));
+        }
+
         // Music belongs to the channel, not to one project.
         assert!(root.join(&music).exists());
 

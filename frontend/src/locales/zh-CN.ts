@@ -1040,6 +1040,15 @@ export default {
         openPlayer: '打开播放器',
     },
     video: {
+        briefingHelpText: '按应显示的样子填写内容。价格、日期和电话号码将完全取自这段文字。',
+        noScriptServiceText:
+            '尚未配置用于编写脚本的 AI 服务。您文字中的每一句会成为视频的一个场景，旁白将按您所写的内容朗读。',
+        sourceTextPlain:
+            '无需图片：在下方写下要传达的内容，每一部分会显示在彩色背景上。管理员可以配置用于绘制背景的 AI 服务。',
+        sourceTextDrawn: '无需图片：在下方写下要传达的内容，AI 服务会为每一部分绘制背景。',
+        sourceText: '仅文字',
+        sourcePictures: '我自己的图片',
+        source: '图片',
         title: '视频生成器',
         new: '创建视频',
         empty: '把图片变成短视频：添加图片，描述优惠内容，生成的视频可以像其他媒体文件一样排入播出。',
@@ -1104,6 +1113,7 @@ export default {
         needAudioFile: '请选择您的录音文件。',
         needMusic: '请选择或发送音乐。',
         stage: {
+            scriptText: '正在编写脚本并生成图片',
             pictures: '正在发送图片',
             script: '正在编写脚本',
             voice: '正在录制旁白',
@@ -1163,6 +1173,9 @@ export default {
         done: '完成',
     },
     ai: {
+        imageHelp:
+            '为仅用文字制作的视频绘制背景。每张图片由服务商计费。没有此服务时，这类视频使用彩色背景。Anthropic 不提供图片生成。',
+        image: '图片',
         title: 'AI 服务',
         help: '视频生成器使用 AI 服务编写视频脚本并朗读旁白。每项功能可以使用不同的服务商。',
         keys: 'API 密钥',

@@ -1069,6 +1069,17 @@ export default {
         openPlayer: 'Open the player',
     },
     video: {
+        briefingHelpText:
+            'Write the message as it must appear. Prices, dates and phone numbers are taken exactly from this text.',
+        noScriptServiceText:
+            'No AI service writes scripts yet. Each sentence of your text becomes one scene of the video, and the narration speaks the text as you wrote it.',
+        sourceTextPlain:
+            'No pictures needed: write the message below, and each part of it is shown on a coloured background. An administrator can set up an AI service that draws the backgrounds.',
+        sourceTextDrawn:
+            'No pictures needed: write the message below, and an AI service draws a background for each part of it.',
+        sourceText: 'Text only',
+        sourcePictures: 'My own pictures',
+        source: 'Pictures',
         title: 'Video generator',
         new: 'Create video',
         empty: 'Turn your pictures into a short video: add the artwork, describe the offer, and the video is ready to be scheduled like any other media file.',
@@ -1136,6 +1147,7 @@ export default {
         needAudioFile: 'Choose the audio file of your recording.',
         needMusic: 'Choose or send the music.',
         stage: {
+            scriptText: 'Writing the script and making the pictures',
             pictures: 'Sending the pictures',
             script: 'Writing the script',
             voice: 'Recording the narration',
@@ -1195,6 +1207,9 @@ export default {
         done: 'Done',
     },
     ai: {
+        imageHelp:
+            'Draws the backgrounds of videos made from text alone. Each picture is charged by the provider. Without this service such videos get coloured backgrounds. Anthropic draws no pictures.',
+        image: 'Pictures',
         title: 'AI services',
         help: 'The video generator uses AI services to write the script of a video and to speak its narration. Each function can use a different provider.',
         keys: 'API keys',
